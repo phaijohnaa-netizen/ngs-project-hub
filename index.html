@@ -1271,6 +1271,25 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="js/app.js"></script>
+  <!-- ==================== APP MODULES (CACHE VERSIONING) ====================
+       Bump APP_VERSION on every release that changes any file in js/.
+       The import map adds it to every local module, so browsers never mix old and new files.
+       Add new js/ modules to the list below. -->
+  <script>
+    (() => {
+      const APP_VERSION = '2026-12-02.1';
+      const modules = [
+        'app', 'auth', 'constants', 'db', 'evaluators', 'firebase-config',
+        'importer', 'khmer-date', 'projects', 'reports', 'scoring',
+      ];
+      const importMap = document.createElement('script');
+      importMap.type = 'importmap';
+      importMap.textContent = JSON.stringify({
+        imports: Object.fromEntries(modules.map((name) => [`./js/${name}.js`, `./js/${name}.js?v=${APP_VERSION}`])),
+      });
+      document.currentScript.after(importMap);
+    })();
+  </script>
+  <script type="module">import './js/app.js';</script>
 </body>
 </html>
