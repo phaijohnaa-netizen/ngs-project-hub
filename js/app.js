@@ -379,6 +379,11 @@ function exitApp() {
   $('login-screen').classList.remove('hidden');
   $('login-error').classList.add('hidden');
   $('login-form').reset();
+  if ($('login-password')) $('login-password').type = 'password';
+  if ($('toggle-login-password-btn')) {
+    $('toggle-login-password-btn').textContent = '👁';
+    $('toggle-login-password-btn').setAttribute('aria-pressed', 'false');
+  }
 }
 
 async function loadAllData(forceRefresh = false) {
@@ -1627,6 +1632,17 @@ function openScoringModal(project) {
 
 // ==================== EVENT LISTENERS ====================
 function bindEvents() {
+  // Show/Hide Password toggle on Login Screen
+  $('toggle-login-password-btn')?.addEventListener('click', () => {
+    const input = $('login-password');
+    const btn = $('toggle-login-password-btn');
+    if (!input || !btn) return;
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    btn.textContent = show ? '🙈' : '👁';
+    btn.setAttribute('aria-pressed', String(show));
+  });
+
   // Login form (Firebase Auth in Cloud Mode, or Local Offline Mode) & fallback button
   $('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();

@@ -18,48 +18,59 @@
   <!-- ==================== LOGIN SCREEN ==================== -->
   <section id="login-screen" class="login-screen">
     <div class="login-card">
-      <div class="login-header">
-        <img src="NGS_Logo.jpeg" alt="NGS Logo" class="brand-logo-img" />
-        <h1 class="kh-heading">NGS Project Hub</h1>
-        <p class="login-subtitle">ប្រព័ន្ធគ្រប់គ្រងការងារគម្រោង • វិទ្យាល័យបឹងត្របែក</p>
-        <span id="login-mode-badge" class="badge badge-info">Local Demo Mode</span>
+      <div class="login-hero">
+        <div class="login-logo-pair">
+          <img src="NGS_Logo.jpeg" alt="NGS Logo" class="brand-logo-img login-hero-logo" />
+          <img src="BT_Logo.jpeg" alt="BT School Logo" class="brand-logo-img login-hero-logo" />
+        </div>
+        <h1 class="muol-heading login-hero-title">NGS Project Hub</h1>
+        <p class="muol-heading login-hero-subtitle-km">ប្រព័ន្ធគ្រប់គ្រងការងារគម្រោងសាលារៀនជំនាន់ថ្មី</p>
+        <div class="login-hero-badges">
+          <span class="badge login-campus-badge">🏫 វិទ្យាល័យបឹងត្របែក (BT) &amp; វិទ្យាល័យព្រះយុគន្ធរ (YK)</span>
+          <span id="login-mode-badge" class="badge badge-gold">Local Demo Mode</span>
+        </div>
       </div>
 
-      <form id="login-form" class="login-form">
-        <div class="form-group">
-          <label for="login-email">អ៊ីមែល (Email)</label>
-          <input type="email" id="login-email" required placeholder="admin@ngs.edu.kh" autocomplete="username" />
-        </div>
-        <div class="form-group">
-          <label for="login-password">ពាក្យសម្ងាត់ (Password)</label>
-          <input type="password" id="login-password" required placeholder="••••••••" autocomplete="current-password" />
-        </div>
-        <div id="login-error" class="form-error hidden"></div>
-        <button type="submit" class="btn btn-primary btn-block">ចូលប្រព័ន្ធ (Sign In)</button>
-      </form>
+      <div class="login-card-body">
+        <form id="login-form" class="login-form">
+          <div class="form-group">
+            <label for="login-email">អ៊ីមែល (Email)</label>
+            <input type="email" id="login-email" required placeholder="admin@ngs.edu.kh" autocomplete="username" />
+          </div>
+          <div class="form-group">
+            <label for="login-password">ពាក្យសម្ងាត់ (Password)</label>
+            <div class="password-input-wrap">
+              <input type="password" id="login-password" required placeholder="••••••••" autocomplete="current-password" />
+              <button type="button" id="toggle-login-password-btn" class="password-toggle-btn" title="បង្ហាញ / លាក់ពាក្យសម្ងាត់" aria-label="Show or hide password" aria-pressed="false">👁</button>
+            </div>
+          </div>
+          <div id="login-error" class="form-error hidden"></div>
+          <button type="submit" class="btn btn-primary btn-block login-submit-btn">ចូលប្រព័ន្ធ (Sign In)</button>
+        </form>
 
-      <div class="demo-accounts-box">
-        <button type="button" id="offline-mode-btn" class="btn btn-outline btn-sm btn-block" style="margin-bottom:12px;">
-          🔌 ចូលប្រើសាកល្បង (Local Offline Mode)
-        </button>
-        <div class="demo-accounts-title">គណនីសាកល្បងរហ័ស (Quick Offline Accounts)</div>
-        <div class="demo-pills demo-pills-4">
-          <button type="button" class="demo-pill" data-email="phaijohnaa@gmail.com" data-pass="admin123">
-            <strong>ផៃ ចន</strong>
-            <span>System Admin</span>
+        <div class="demo-accounts-box">
+          <button type="button" id="offline-mode-btn" class="btn btn-outline btn-sm btn-block" style="margin-bottom:10px;">
+            🔌 ចូលប្រើសាកល្បង (Local Offline Mode)
           </button>
-          <button type="button" class="demo-pill" data-email="lead@ngs.edu.kh" data-pass="lead123">
-            <strong>ប្រធានគម្រោង</strong>
-            <span>Project Lead</span>
-          </button>
-          <button type="button" class="demo-pill" data-email="vice@ngs.edu.kh" data-pass="vice123">
-            <strong>អនុប្រធាន</strong>
-            <span>Vice-Admin</span>
-          </button>
-          <button type="button" class="demo-pill" data-email="mentor@ngs.edu.kh" data-pass="mentor123">
-            <strong>គ្រូដឹកនាំ</strong>
-            <span>Mentor</span>
-          </button>
+          <div class="demo-accounts-title">គណនីសាកល្បងរហ័ស (Quick Offline Accounts)</div>
+          <div class="demo-pills demo-pills-4">
+            <button type="button" class="demo-pill" data-email="phaijohnaa@gmail.com" data-pass="admin123">
+              <strong>ផៃ ចន</strong>
+              <span>System Admin</span>
+            </button>
+            <button type="button" class="demo-pill" data-email="lead@ngs.edu.kh" data-pass="lead123">
+              <strong>ប្រធានគម្រោង</strong>
+              <span>Project Lead</span>
+            </button>
+            <button type="button" class="demo-pill" data-email="vice@ngs.edu.kh" data-pass="vice123">
+              <strong>អនុប្រធាន</strong>
+              <span>Vice-Admin</span>
+            </button>
+            <button type="button" class="demo-pill" data-email="mentor@ngs.edu.kh" data-pass="mentor123">
+              <strong>គ្រូដឹកនាំ</strong>
+              <span>Mentor</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -74,8 +85,8 @@
         <div class="topbar-brand">
           <img src="NGS_Logo.jpeg" alt="NGS Logo" class="brand-logo-img" />
           <div class="topbar-brand-text">
-            <div class="kh-heading topbar-title">NGS Project Hub</div>
-            <div class="topbar-subtitle">ប្រព័ន្ធគ្រប់គ្រងការងារគម្រោង • វិទ្យាល័យបឹងត្របែក</div>
+            <div class="muol-heading topbar-title">NGS Project Hub</div>
+            <div class="topbar-subtitle">ប្រព័ន្ធគ្រប់គ្រងការងារគម្រោង • BT &amp; YK</div>
           </div>
         </div>
       </div>
@@ -88,7 +99,7 @@
         <div class="topbar-user-badge">
           <div class="user-avatar" id="sidebar-user-avatar">A</div>
           <div class="user-info-mini">
-            <div class="user-name" id="sidebar-user-name">-</div>
+            <div class="user-name muol-heading" id="sidebar-user-name">-</div>
             <div class="user-role" id="sidebar-user-role">-</div>
           </div>
         </div>
@@ -101,7 +112,7 @@
     <!-- Collapsible Left Sidebar -->
     <aside id="sidebar" class="sidebar" aria-label="Main navigation">
       <div class="sidebar-header">
-        <div class="sidebar-header-label">ម៉ឺនុយគ្រប់គ្រង</div>
+        <div class="sidebar-header-label muol-heading">ម៉ឺនុយគ្រប់គ្រង</div>
         <button id="close-sidebar-btn" class="icon-btn sidebar-collapse-btn" title="បង្រួមម៉ឺនុយ (Collapse)" aria-label="Collapse Sidebar">&laquo;</button>
       </div>
 
