@@ -2147,7 +2147,7 @@ function bindEvents() {
       $('import-preview-area').classList.add('hidden');
       await loadAllData(true);
       showToast(
-        `នាំចូលជោគជ័យ៖ ${res.importedProjects} គម្រោង, បង្កើតគ្រូថ្មី ${res.createdMentors} នាក់ (រំលង ${res.skippedProjects})`,
+        `នាំចូលជោគជ័យ៖ បន្ថែមថ្មី ${res.importedProjects}, ធ្វើបច្ចុប្បន្នភាព ${res.updatedProjects || 0}, បង្កើតគ្រូថ្មី ${res.createdMentors} នាក់ (រំលង ${res.skippedProjects})`,
         'success'
       );
       switchView('projects');

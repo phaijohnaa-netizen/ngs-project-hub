@@ -62,6 +62,38 @@ function cellStr(row, idx) {
   return normalizeText(String(row[idx]));
 }
 
+/**
+ * Stable identity of an imported project: campus + code (case/space/zero-width insensitive).
+ * Used to match rows against existing projects so re-importing updates instead of duplicating.
+ */
+function projectIdentityKey(campus, code) {
+  const c = normalizeText(code).toLowerCase();
+  if (!c) return '';
+  return `${normalizeText(campus).toUpperCase()}__${c}`;
+}
+
+/**
+ * Fallback identity for rows with NO code in Excel: campus + topic + mentor.
+ */
+function projectFingerprintKey(campus, topicKm, topicEn, mentorKm, mentorEn) {
+  const topic = normalizeKhmerNameKey(topicKm || topicEn);
+  const mentor = normalizeKhmerNameKey(mentorKm || mentorEn);
+  if (!topic) return '';
+  return `${normalizeText(campus).toUpperCase()}__${topic}__${mentor}`;
+}
+
+function buildExistingProjectIndexes(projects = []) {
+  const byKey = new Map();
+  const byFingerprint = new Map();
+  for (const p of projects) {
+    const k = projectIdentityKey(p.campus, p.code);
+    if (k && !byKey.has(k)) byKey.set(k, p);
+    const f = projectFingerprintKey(p.campus, p.topicKm, p.topicEn, p.mentorNameKm, p.mentorNameEn);
+    if (f && !byFingerprint.has(f)) byFingerprint.set(f, p);
+  }
+  return { byKey, byFingerprint };
+}
+
 function detectCampusFromSheetName(sheetName, fallbackCampus = 'BT') {
   const upper = String(sheetName || '').toUpperCase();
   if (upper.startsWith('BT')) return 'BT';
@@ -112,6 +144,8 @@ export async function parseOfficialExcel(arrayBuffer, selectedCampus = 'BT') {
   const mentorMap = new Map();
   const rollingProjects = [...existingProjects];
   const fileSeenStudents = new Map();
+  const existingIndex = buildExistingProjectIndexes(existingProjects);
+  const fileSeenCodeKeys = new Set();
 
   for (let r = 9; r < matrix.length; r++) {
     const row = matrix[r];
@@ -142,7 +176,22 @@ export async function parseOfficialExcel(arrayBuffer, selectedCampus = 'BT') {
     }
 
     const rawCode = cellStr(row, COL.CODE);
-    const code = rawCode || generateProjectCode(subjectKm, mentorNameEn, rollingProjects);
+
+    // Match an already-stored project (same campus + code; or, if Excel has no code, same campus + topic + mentor)
+    const matchedExisting = rawCode
+      ? existingIndex.byKey.get(projectIdentityKey(campus, rawCode)) || null
+      : existingIndex.byFingerprint.get(
+          projectFingerprintKey(campus, topicKm, topicEn, mentorNameKm, mentorNameEn)
+        ) || null;
+
+    const code =
+      rawCode ||
+      matchedExisting?.code ||
+      generateProjectCode(subjectKm, mentorNameEn, rollingProjects);
+
+    const codeKey = projectIdentityKey(campus, code);
+    const duplicateCodeInFile = Boolean(codeKey && fileSeenCodeKeys.has(codeKey));
+    if (codeKey) fileSeenCodeKeys.add(codeKey);
 
     const projectDraft = {
       rowNumber: r + 1,
@@ -161,12 +210,20 @@ export async function parseOfficialExcel(arrayBuffer, selectedCampus = 'BT') {
       studentCount: students.length,
       reportLink: cellStr(row, COL.REPORT_LINK),
       shortList: cellStr(row, COL.SHORT_LIST) || 'រង់ចាំពិនិត្យ',
+      existingProjectId: matchedExisting ? matchedExisting.id : null,
+      duplicateCodeInFile,
     };
 
     const { isComplete } = evaluateCompleteness(projectDraft);
     projectDraft.isComplete = isComplete;
 
-    const dbConflicts = detectDuplicateStudents(students, campus, existingProjects);
+    // Exclude the project this row will update, so its own students are not flagged as duplicates
+    const dbConflicts = detectDuplicateStudents(
+      students,
+      campus,
+      existingProjects,
+      matchedExisting ? matchedExisting.id : null
+    );
 
     const fileConflicts = [];
     for (const st of students) {
@@ -215,6 +272,8 @@ export async function parseOfficialExcel(arrayBuffer, selectedCampus = 'BT') {
   const mentors = Array.from(mentorMap.values());
   const newMentorsCount = mentors.filter((m) => m.isNew).length;
   const duplicateRowsCount = parsedRows.filter((p) => p.duplicates.length > 0).length;
+  const existingProjectsCount = parsedRows.filter((p) => p.existingProjectId && !p.duplicateCodeInFile).length;
+  const duplicateCodeRowsCount = parsedRows.filter((p) => p.duplicateCodeInFile).length;
 
   return {
     sheetName: targetSheetName,
@@ -226,6 +285,8 @@ export async function parseOfficialExcel(arrayBuffer, selectedCampus = 'BT') {
       uniqueMentors: mentors.length,
       newMentorsCount,
       duplicateRowsCount,
+      existingProjectsCount, // rows that will UPDATE an existing project (same campus + code)
+      duplicateCodeRowsCount, // rows repeating a campus + code already seen earlier in the file (skipped)
     },
   };
 }
@@ -273,7 +334,14 @@ export async function commitExcelImport(preview, { skipDuplicates = false } = {}
   }
 
   let importedProjects = 0;
+  let updatedProjects = 0;
   let skippedProjects = 0;
+  let skippedDuplicateCodes = 0;
+
+  // Re-read the latest stored projects so matching never relies on a stale cache
+  const storedProjects = await dbAdapter.getCollection('projects', true);
+  const existingIndex = buildExistingProjectIndexes(storedProjects);
+  const seenKeysThisRun = new Set();
 
   for (const row of preview.rows) {
     if (skipDuplicates && row.duplicates.length > 0) {
@@ -281,16 +349,30 @@ export async function commitExcelImport(preview, { skipDuplicates = false } = {}
       continue;
     }
 
+    const key = projectIdentityKey(row.campus, row.code);
+    if (key) {
+      if (seenKeysThisRun.has(key)) {
+        // Same campus + code repeated in the file: never write a second document for it
+        skippedProjects++;
+        skippedDuplicateCodes++;
+        continue;
+      }
+      seenKeysThisRun.add(key);
+    }
+
     const mentorKey = normalizeKhmerNameKey(row.mentorNameKm || row.mentorNameEn);
     const mentorId = mentorIdByKey.get(mentorKey) || '';
 
-    await dbAdapter.saveDoc('projects', {
-      id: generateId('prj'),
+    const match =
+      (key && existingIndex.byKey.get(key)) ||
+      (row.existingProjectId && storedProjects.find((p) => p.id === row.existingProjectId)) ||
+      null;
+
+    const importFields = {
       campus: row.campus,
       code: row.code,
       subjectKm: row.subjectKm,
       subjectEn: row.subjectEn,
-      mentorId,
       mentorNameKm: row.mentorNameKm,
       mentorNameEn: row.mentorNameEn,
       mentorGender: row.mentorGender,
@@ -300,17 +382,42 @@ export async function commitExcelImport(preview, { skipDuplicates = false } = {}
       projectType: row.projectType,
       students: row.students,
       studentCount: row.studentCount,
-      reportLink: row.reportLink,
-      shortList: row.shortList,
       isComplete: row.isComplete,
       updatedAt: new Date().toISOString(),
+    };
+
+    if (match) {
+      // UPDATE in place: keep id, round, module, evaluators, scores, evalStatus and any other stored fields.
+      // Don't let an empty/default Excel cell wipe manually-set values.
+      await dbAdapter.saveDoc('projects', {
+        ...match,
+        ...importFields,
+        mentorId: mentorId || match.mentorId || '',
+        reportLink: row.reportLink || match.reportLink || '',
+        shortList:
+          row.shortList && row.shortList !== 'រង់ចាំពិនិត្យ'
+            ? row.shortList
+            : match.shortList || row.shortList,
+      });
+      updatedProjects++;
+      continue;
+    }
+
+    await dbAdapter.saveDoc('projects', {
+      id: generateId('prj'),
+      ...importFields,
+      mentorId,
+      reportLink: row.reportLink,
+      shortList: row.shortList,
     });
     importedProjects++;
   }
 
   return {
     importedProjects,
+    updatedProjects,
     skippedProjects,
+    skippedDuplicateCodes,
     createdMentors,
   };
 }
