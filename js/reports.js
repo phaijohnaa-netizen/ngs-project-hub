@@ -84,7 +84,7 @@ export function getFilteredReportProjects(allProjects = [], settings = DEFAULT_R
 
 const RESULT_GROUP_ORDER = { [EVAL_READY]: 0, [EVAL_PENDING]: 1, [EVAL_REJECTED]: 2 };
 
-/** Report 4 order: វាយតម្លៃបាន (final score high to low), then រង់ចាំពិនិត្យ, then មិនអាចវាយតម្លៃបាន. */
+/** Result order (Report 4 within each type, Excel sheet 1 overall): វាយតម្លៃបាន (final score high to low), then រង់ចាំពិនិត្យ, then មិនអាចវាយតម្លៃបាន. */
 export function compareResultRows(a, b) {
   const groupA = RESULT_GROUP_ORDER[a.evalStatus] ?? 1;
   const groupB = RESULT_GROUP_ORDER[b.evalStatus] ?? 1;
@@ -163,6 +163,14 @@ export function buildProjectTypeGroups(projects = []) {
       projects: [...list].sort((a, b) => (a.code || '').localeCompare(b.code || '')),
     }))
     .sort((a, b) => orderOf(a.projectType) - orderOf(b.projectType) || a.projectType.localeCompare(b.projectType));
+}
+
+/** Report 4 groups: project types in dropdown order, status order inside each, ranked per type (and round). */
+export function buildTypeRankedResultGroups(projects = []) {
+  return buildProjectTypeGroups(projects).map((g) => ({
+    projectType: g.projectType,
+    projects: recalculateRanksByRound(g.projects).sort(compareResultRows),
+  }));
 }
 
 /**
@@ -671,11 +679,19 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
     `;
   } else {
     title = 'បញ្ជីលទ្ធផល និងចំណាត់ថ្នាក់សរុបការងារគម្រោង';
-    const rows = agg.sortedResults
+    let rowNum = 1;
+    const groupBodies = buildTypeRankedResultGroups(agg.projects)
       .map(
-        (p, idx) => `
+        (g) => `
+        <tbody>
+          <tr class="type-group-row">
+            <td colspan="13">ប្រភេទប្រធានបទ៖ ${escapeHtml(g.projectType)} (${g.projects.length} គម្រោង)</td>
+          </tr>
+          ${g.projects
+            .map(
+              (p) => `
         <tr>
-          <td class="text-center">${idx + 1}</td>
+          <td class="text-center">${rowNum++}</td>
           <td class="text-center"><strong>${escapeHtml(p.code)}</strong></td>
           <td>${escapeHtml(p.subjectKm)}</td>
           <td>${escapeHtml(p.mentorNameKm || p.mentorNameEn)}</td>
@@ -689,6 +705,9 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
           <td class="text-center"><strong>${escapeHtml(p.result || (p.evalStatus === EVAL_PENDING ? EVAL_PENDING : '-'))}</strong></td>
           <td class="text-center"><strong>${p.rank !== null ? p.rank : '-'}</strong></td>
         </tr>`
+            )
+            .join('')}
+        </tbody>`
       )
       .join('');
 
@@ -715,9 +734,7 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
             <th style="width:7%;">ចំណាត់ថ្នាក់</th>
           </tr>
         </thead>
-        <tbody>
-          ${rows || '<tr><td colspan="13" class="text-center">មិនមានទិន្នន័យ</td></tr>'}
-        </tbody>
+        ${groupBodies || '<tbody><tr><td colspan="13" class="text-center">មិនមានទិន្នន័យ</td></tr></tbody>'}
       </table>
 
       <div class="report-summary-box">
