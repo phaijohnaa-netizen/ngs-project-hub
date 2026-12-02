@@ -17,27 +17,19 @@ import {
 } from './projects.js';
 
 /**
- * Standard column indices (0-based, A=0 .. AF=31) for official `BT-ចុះឈ្មោះ` sheet:
+ * Column indices (0-based, A=0 .. AF=31) verified against the official `BT-ចុះឈ្មោះ` sheet, header row 9:
  *  A(0): No
  *  B(1): Code
- *  C(2): Subject KM
- *  D(3): Subject EN
- *  E(4): Mentor Name KM
- *  F(5): Mentor Name EN
- *  G(6): Mentor Gender
- *  H(7): Mentor Phone
- *  I(8): Topic KM
- *  J(9): Topic EN
- *  K(10): Project Type
- *  L-O(11-14): Student 1 (nameKm, nameEn, gender, className)
- *  P-S(15-18): Student 2 (nameKm, nameEn, gender, className)
- *  T-W(19-22): Student 3 (nameKm, nameEn, gender, className)
- *  X-AA(23-26): Student 4 (nameKm, nameEn, gender, className)
- *  AB(27): Student Count
- *  AC(28): Report Link
- *  AD(29): Short List
- *  AE(30): Status / Completeness
- *  AF(31): Remarks / Campus
+ *  C(2): Subject KM          D(3): Subject EN
+ *  E(4): Mentor Name KM      F(5): Mentor Name EN
+ *  G(6): Mentor Gender       (NO mentor phone column exists in the sheet)
+ *  H(7): Topic KM            I(8): Topic EN
+ *  J(9): Project Type
+ *  K-N(10-13): Student 1 (nameKm, nameEn, gender, className)
+ *  O-R(14-17): Student 2     S-V(18-21): Student 3     W-Z(22-25): Student 4
+ *  AA(26): Student Count
+ *  AB(27): Report Link
+ *  AC(28): Short List
  */
 const COL = {
   NO: 0,
@@ -47,15 +39,76 @@ const COL = {
   MENTOR_KM: 4,
   MENTOR_EN: 5,
   MENTOR_GENDER: 6,
-  MENTOR_PHONE: 7,
-  TOPIC_KM: 8,
-  TOPIC_EN: 9,
-  PROJECT_TYPE: 10,
-  STUDENTS_START: 11,
-  STUDENT_COUNT: 27,
-  REPORT_LINK: 28,
-  SHORT_LIST: 29,
+  TOPIC_KM: 7,
+  TOPIC_EN: 8,
+  PROJECT_TYPE: 9,
+  STUDENTS_START: 10,
+  STUDENT_COUNT: 26,
+  REPORT_LINK: 27,
+  SHORT_LIST: 28,
 };
+
+const HEADER_ROW_INDEX = 8;
+const KM = 'ខ្មែរ';
+const EN = 'អង់គ្លេស';
+
+/**
+ * Required header tokens per column (whitespace/newlines removed before matching).
+ * Every token must appear in the header cell, otherwise the import is rejected.
+ */
+const EXPECTED_HEADERS = [
+  [COL.NO, ['ល.រ'], 'ល.រ'],
+  [COL.CODE, ['លេខកូដ'], 'លេខកូដសម្គាល់'],
+  [COL.SUBJECT_KM, ['មុខវិជ្ជា', KM], 'មុខវិជ្ជា (ខ្មែរ)'],
+  [COL.SUBJECT_EN, ['មុខវិជ្ជា', EN], 'មុខវិជ្ជា (អង់គ្លេស)'],
+  [COL.MENTOR_KM, ['គ្រូដឹកនាំ', KM], 'ឈ្មោះគ្រូដឹកនាំ (ខ្មែរ)'],
+  [COL.MENTOR_EN, ['គ្រូដឹកនាំ', EN], 'ឈ្មោះគ្រូដឹកនាំ (អង់គ្លេស)'],
+  [COL.MENTOR_GENDER, ['ភេទ'], 'ភេទ (គ្រូដឹកនាំ)'],
+  [COL.TOPIC_KM, ['ប្រធានបទ', KM], 'ប្រធានបទ (ខ្មែរ)'],
+  [COL.TOPIC_EN, ['ប្រធានបទ', EN], 'ប្រធានបទ (អង់គ្លេស)'],
+  [COL.PROJECT_TYPE, ['ប្រភេទ'], 'ប្រភេទប្រធានបទ'],
+  ...['១', '២', '៣', '៤'].flatMap((n, i) => {
+    const b = COL.STUDENTS_START + i * 4;
+    return [
+      [b, ['សិស្សទី' + n, KM], `ឈ្មោះសិស្សទី${n} (ខ្មែរ)`],
+      [b + 1, ['សិស្សទី' + n, EN], `ឈ្មោះសិស្សទី${n} (អង់គ្លេស)`],
+      [b + 2, ['ភេទ'], 'ភេទ'],
+      [b + 3, ['ថ្នាក់'], 'ថ្នាក់ទី'],
+    ];
+  }),
+  [COL.STUDENT_COUNT, ['ចំនួនសិស្ស'], 'ចំនួនសិស្ស'],
+  [COL.REPORT_LINK, ['link'], 'Link របាយការណ៍'],
+  [COL.SHORT_LIST, ['shortlist'], 'Short List'],
+];
+
+/**
+ * F1: verify the header row matches the layout this importer expects.
+ * Returns a list of human-readable problems (empty array = OK).
+ */
+export function validateHeaderRow(headerRow) {
+  const clean = (v) => String(v ?? '').replace(/[\s\u200b\u200c\u200d\ufeff]+/g, '').toLowerCase();
+  const problems = [];
+  for (const [idx, tokens, label] of EXPECTED_HEADERS) {
+    const actual = clean(headerRow?.[idx]);
+    if (!tokens.every((t) => actual.includes(clean(t)))) {
+      problems.push(
+        `ជួរឈរ ${columnLetter(idx)} ត្រូវតែជា "${label}" ប៉ុន្តែរកឃើញ "${normalizeText(String(headerRow?.[idx] ?? '')) || '(ទទេ)'}"`
+      );
+    }
+  }
+  return problems;
+}
+
+function columnLetter(idx) {
+  let n = idx + 1;
+  let s = '';
+  while (n > 0) {
+    const m = (n - 1) % 26;
+    s = String.fromCharCode(65 + m) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s;
+}
 
 function cellStr(row, idx) {
   if (!row || idx >= row.length || row[idx] === null || row[idx] === undefined) return '';
@@ -136,6 +189,15 @@ export async function parseOfficialExcel(arrayBuffer, selectedCampus = 'BT') {
     throw new Error(`Sheet "${targetSheetName}" មិនមានទិន្នន័យចាប់ពីជួរដេកទី ១០ ទេ។`);
   }
 
+  const headerProblems = validateHeaderRow(matrix[HEADER_ROW_INDEX]);
+  if (headerProblems.length > 0) {
+    throw new Error(
+      `ទម្រង់ជួរក្បាលតារាង (ជួរទី ៩) មិនត្រឹមត្រូវ — ការនាំចូលត្រូវបានបញ្ឈប់ដើម្បីការពារទិន្នន័យរអិលជួរ៖\n` +
+        headerProblems.slice(0, 8).join('\n') +
+        (headerProblems.length > 8 ? `\n… និង ${headerProblems.length - 8} ផ្សេងទៀត` : '')
+    );
+  }
+
   const campus = selectedCampus || detectCampusFromSheetName(targetSheetName, 'BT');
   const existingProjects = await dbAdapter.getCollection('projects');
   const existingUsers = await dbAdapter.getCollection('users');
@@ -202,7 +264,7 @@ export async function parseOfficialExcel(arrayBuffer, selectedCampus = 'BT') {
       mentorNameKm,
       mentorNameEn,
       mentorGender: cellStr(row, COL.MENTOR_GENDER) || 'ប្រុស',
-      mentorPhone: cellStr(row, COL.MENTOR_PHONE),
+      mentorPhone: '',
       topicKm,
       topicEn,
       projectType: cellStr(row, COL.PROJECT_TYPE),
@@ -387,17 +449,15 @@ export async function commitExcelImport(preview, { skipDuplicates = false } = {}
     };
 
     if (match) {
-      // UPDATE in place: keep id, round, module, evaluators, scores, evalStatus and any other stored fields.
-      // Don't let an empty/default Excel cell wipe manually-set values.
+      // UPDATE in place: keep id, round, module, evaluators, scores, evalStatus, createdAt and any other
+      // stored fields (via ...match). Excel-owned fields below are overwritten with the real cell values so
+      // previously shifted values never survive a re-import. Only mentorId is preserved when already linked.
       await dbAdapter.saveDoc('projects', {
         ...match,
         ...importFields,
         mentorId: mentorId || match.mentorId || '',
-        reportLink: row.reportLink || match.reportLink || '',
-        shortList:
-          row.shortList && row.shortList !== 'រង់ចាំពិនិត្យ'
-            ? row.shortList
-            : match.shortList || row.shortList,
+        reportLink: row.reportLink,
+        shortList: row.shortList,
       });
       updatedProjects++;
       continue;
@@ -441,39 +501,38 @@ export function downloadSampleExcelTemplate() {
   rows.push([]);
   rows.push([]);
 
-  // Row 9 (index 8): Exact A–AF headers (32 columns)
+  // Row 9 (index 8): headers matching the official sheet layout (validated by validateHeaderRow)
   rows.push([
-    'ល.រ', 'កូដគម្រោង', 'មុខវិជ្ជា (KM)', 'Subject (EN)',
-    'គ្រូដឹកនាំ (KM)', 'Mentor (EN)', 'ភេទ', 'ទូរស័ព្ទ',
-    'ប្រធានបទ (KM)', 'Topic (EN)', 'ប្រភេទគម្រោង',
-    'សិស្ស១ (KM)', 'Student 1 (EN)', 'ភេទ', 'ថ្នាក់',
-    'សិស្ស២ (KM)', 'Student 2 (EN)', 'ភេទ', 'ថ្នាក់',
-    'សិស្ស៣ (KM)', 'Student 3 (EN)', 'ភេទ', 'ថ្នាក់',
-    'សិស្ស៤ (KM)', 'Student 4 (EN)', 'ភេទ', 'ថ្នាក់',
-    'ចំនួនសិស្ស', 'តំណភ្ជាប់របាយការណ៍', 'បញ្ជីខ្លី', 'ស្ថានភាព', 'ផ្សេងៗ',
+    'ល.រ', 'លេខកូដសម្គាល់', 'មុខវិជ្ជា (ជាភាសាខ្មែរ)', 'មុខវិជ្ជា (ជាភាសាអង់គ្លេស)',
+    'ឈ្មោះគ្រូដឹកនាំ (ជាភាសាខ្មែរ)', 'ឈ្មោះគ្រូដឹកនាំ (ភាសាអង់គ្លេស)', 'ភេទ (គ្រូដឹកនាំ)',
+    'ប្រធានបទ (ជាភាសាខ្មែរ)', 'ប្រធានបទ (ជាអង់គ្លេស)', 'ប្រភេទប្រធានបទ',
+    ...['១', '២', '៣', '៤'].flatMap((n) => [
+      `ឈ្មោះសិស្សទី${n} (ជាភាសាខ្មែរ)`, `ឈ្មោះសិស្សទី${n} (ជាភាសាអង់គ្លេស)`, 'ភេទ', 'ថ្នាក់ទី',
+    ]),
+    'ចំនួនសិស្ស ក្នុងក្រុម', 'Link របាយការណ៍', 'Short List',
   ]);
 
   // Row 10+: Sample Data Rows
   rows.push([
     1, 'Ph-KS-01', 'រូបវិទ្យា', 'Physics',
-    'គង់ សំណាង', 'Kong Samnang', 'ប្រុស', '012 333 444',
+    'គង់ សំណាង', 'Kong Samnang', 'ប្រុស',
     'ឧបករណ៍វាស់សំណើមដីដោយថាមពលពន្លឺព្រះអាទិត្យ', 'Solar Soil Moisture Meter', 'ពិសោធន៍',
     'សែម ពិសិដ្ឋ', 'Sem Piseth', 'ប្រុស', '11C',
     'នួន ស្រីនាង', 'Nuon Sreyneang', 'ស្រី', '11C',
     '', '', '', '',
     '', '', '', '',
-    2, '', 'រង់ចាំពិនិត្យ', 'ពេញលេញ', 'BT',
+    2, '', 'រង់ចាំពិនិត្យ',
   ]);
 
   rows.push([
     2, 'Ch-TD-01', 'គីមីវិទ្យា', 'Chemistry',
-    'តាន់ ដានី', 'Tan Dany', 'ស្រី', '015 222 888',
+    'តាន់ ដានី', 'Tan Dany', 'ស្រី',
     'សាប៊ូលាងដៃធម្មជាតិពីសំបកក្រូច', 'Natural Orange Peel Hand Soap', 'ផលិតផល',
     'ឈឹម រស្មី', 'Chhim Reaksmey', 'ស្រី', '10A',
     '', '', '', '',
     '', '', '', '',
     '', '', '', '',
-    1, '', 'រង់ចាំពិនិត្យ', 'ពេញលេញ', 'BT',
+    1, '', 'រង់ចាំពិនិត្យ',
   ]);
 
   const ws = window.XLSX.utils.aoa_to_sheet(rows);
