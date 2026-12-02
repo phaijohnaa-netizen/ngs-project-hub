@@ -107,6 +107,7 @@ import {
   deduplicateUsersPool,
   getAllowedEvaluatorsForSlot,
   groupMentorsForSupport,
+  isOwnSupportProject,
   manualSwapEvaluator,
   runAutoAssignEvaluators,
 } from './evaluators.js';
@@ -1339,6 +1340,7 @@ function renderSupportCommitteeTab(round) {
             <select class="input-control inline-select support-member-select" data-mentor-id="${escapeHtml(m.mentorId)}">
               <option value="">-- ជ្រើសរើសគណៈកម្មការជួយគាំទ្រ --</option>
               ${poolUsers
+                .filter((u) => !isOwnSupportProject(m, u))
                 .map(
                   (u) =>
                     `<option value="${u.id}" ${m.supportCommitteeId === u.id ? 'selected' : ''}>${escapeHtml(u.nameKm)} (${escapeHtml(u.subjectKm || '-')})</option>`
@@ -2379,7 +2381,8 @@ function bindEvents() {
       const res = await applyBTSupportCommitteePreset(round, state.user);
       await loadAllData(false);
       showToast(
-        `ផ្ទុកបញ្ជី BT (២០២៦-២០២៧) រួចរាល់៖ ផ្គូផ្គងបាន ${res.matchedMentors}/${res.totalMentors} គ្រូដឹកនាំ (បង្កើតគណនីគណៈកម្មការថ្មី ${res.createdCommitteeUsers})`,
+        `ផ្ទុកបញ្ជី BT (២០២៦-២០២៧) រួចរាល់៖ ផ្គូផ្គងបាន ${res.matchedMentors}/${res.totalMentors} គ្រូដឹកនាំ (បង្កើតគណនីគណៈកម្មការថ្មី ${res.createdCommitteeUsers})` +
+          (res.skippedSelfMentors.length ? ` • រំលងការគាំទ្រខ្លួនឯង៖ ${res.skippedSelfMentors.join(', ')}` : ''),
         'success'
       );
     } catch (err) {

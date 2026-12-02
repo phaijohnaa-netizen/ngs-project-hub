@@ -289,6 +289,19 @@ function canonicalSubjectKey(subjectKm) {
 }
 
 /**
+ * Conflict of interest: true when the support member is the project's (or mentor row's) own mentor.
+ * Matches by user id, or by normalized Khmer/English name to catch duplicate accounts.
+ */
+export function isOwnSupportProject(project, member) {
+  if (!project || !member) return false;
+  if (project.mentorId && project.mentorId === member.id) return true;
+  return ['Km', 'En'].some((lang) => {
+    const mentorKey = normalizeKhmerNameKey(project[`mentorName${lang}`]);
+    return Boolean(mentorKey) && mentorKey === normalizeKhmerNameKey(member[`name${lang}`]);
+  });
+}
+
+/**
  * Aggregate Mentors with their subject, club count, and Support Committee assignment for a round.
  * Supports both mentor-level `support` docs and project-level `supportCommitteeId` (including split quotas).
  */
@@ -310,7 +323,11 @@ export function groupMentorsForSupport(projects = [], supportAssignments = [], r
     const mentorKey = p.mentorId || p.mentorNameKm || p.mentorNameEn;
     if (!mentorKey) continue;
 
-    const fallbackSup = supportByMentor.get(mentorKey);
+    const savedSup = supportByMentor.get(mentorKey);
+    // Ignore previously saved self-support assignments
+    const fallbackSup = isOwnSupportProject(p, { id: savedSup?.supportCommitteeId, nameKm: savedSup?.supportCommitteeName })
+      ? null
+      : savedSup;
     const supId = p.supportCommitteeId || fallbackSup?.supportCommitteeId || '';
     const supName = p.supportCommitteeName || fallbackSup?.supportCommitteeName || '';
     const rowKey = supId ? `${mentorKey}__${supId}` : mentorKey;
@@ -351,6 +368,10 @@ export async function assignSupportCommittee(mentorRecord, supportUserId, round 
   const supId = supUser?.id || '';
   const supName = supUser ? (supUser.nameKm || supUser.nameEn) : '';
 
+  if (supUser && isOwnSupportProject(mentorRecord, supUser)) {
+    throw new Error('សមាជិកគណៈកម្មការជួយគាំទ្រ មិនអាចគាំទ្រគម្រោងដែលខ្លួនជាគ្រូដឹកនាំបានទេ។');
+  }
+
   const mentorProjects = projects
     .map(normalizeProjectRecord)
     .filter((p) => (!round || p.round === round) && (p.mentorId || p.mentorNameKm || p.mentorNameEn) === mentorRecord.mentorId)
@@ -378,18 +399,106 @@ export async function assignSupportCommittee(mentorRecord, supportUserId, round 
   });
 }
 
+/** Fisher-Yates shuffle (returns a new array). */
+function shuffled(list, random) {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
 /**
- * Pure Vice-Chair 2-Step Subject-Priority Support Committee Auto-Assignment:
- * - Step 1 (Max Same-Subject Priority): First assign projects matching the support committee member's
- *   own subject (`subjectKm`) up to their balanced quota — INCLUDING clubs/projects they directly mentor
- *   so they can provide specialized technical guidance.
- * - Step 2 (Cross-Subject Quota Fill): If same-subject projects are fewer than a member's quota,
- *   automatically pull remaining unassigned projects from other subjects to balance quotas evenly.
+ * Match every project to one member, optimising in this order:
+ *  1. Never a member's own mentored project (hard rule).
+ *  2. Even workload across members.
+ *  3. As many same-subject matches as possible.
+ * Remaining ties (including which other-subject member fills a slot) are random.
  *
- * NOTE: This applies ONLY to Support Committee (`គណៈកម្មការជួយគាំទ្រ`).
- * Evaluator 1 & Evaluator 2 strict conflict-of-interest rules remain untouched.
+ * Projects are added one at a time along the cheapest reassignment chain, so an earlier
+ * choice is moved whenever that gives a better overall result.
  */
-export function computeSubjectPrioritySupportAssignments(projects = [], members = [], round = 'ជុំទី១') {
+function matchSupportMembers(projects, members, random) {
+  // A load step must always outweigh any possible total of cross-subject costs
+  const loadWeight = projects.length + 1;
+  const owned = new Map(members.map((m) => [m.id, []]));
+  // Precomputed once: name normalization is too slow to repeat inside the search loop
+  const costs = new Map(
+    projects.map((p) => [
+      p,
+      new Map(
+        members.map((m) => {
+          if (isOwnSupportProject(p, m)) return [m.id, Infinity];
+          const subj = canonicalSubjectKey(m.subjectKm);
+          return [m.id, subj && subj === canonicalSubjectKey(p.subjectKm) ? 0 : 1];
+        })
+      ),
+    ])
+  );
+  const subjectCost = (p, m) => costs.get(p).get(m.id);
+
+  for (const project of shuffled(projects, random)) {
+    const order = shuffled(members, random);
+    const dist = new Map(order.map((m) => [m.id, subjectCost(project, m)]));
+    const via = new Map();
+
+    // Bellman-Ford over members: member `from` may hand one of its projects to member `to`
+    let changed = true;
+    for (let pass = 1; changed && pass < order.length; pass++) {
+      changed = false;
+      for (const from of order) {
+        for (const moved of owned.get(from.id)) {
+          const base = dist.get(from.id) - subjectCost(moved, from);
+          for (const to of order) {
+            if (to.id === from.id) continue;
+            const next = base + subjectCost(moved, to);
+            if (next < dist.get(to.id)) {
+              dist.set(to.id, next);
+              via.set(to.id, { from, moved });
+              changed = true;
+            }
+          }
+        }
+      }
+    }
+
+    let end = null;
+    let best = Infinity;
+    for (const m of order) {
+      const total = dist.get(m.id) + owned.get(m.id).length * loadWeight;
+      if (total < best) {
+        best = total;
+        end = m;
+      }
+    }
+    if (!end) {
+      throw new Error(
+        `គម្រោង ${project.code} មិនមានគណៈកម្មការជួយគាំទ្រដែលមិនមែនជាគ្រូដឹកនាំ ${project.mentorNameKm} ទេ។ សូមជ្រើសរើសសមាជិកបន្ថែម។`
+      );
+    }
+
+    let current = end;
+    while (via.has(current.id)) {
+      const { from, moved } = via.get(current.id);
+      owned.get(from.id).splice(owned.get(from.id).indexOf(moved), 1);
+      owned.get(current.id).push(moved);
+      current = from;
+    }
+    owned.get(current.id).push(project);
+  }
+
+  return owned;
+}
+
+/**
+ * Fair Support Committee Auto-Assignment (applies to every subject):
+ * - No self-support: a member is never assigned to a project they mentor.
+ * - Workload is balanced across all selected members.
+ * - Same-subject (`subjectKm`) matches are used as much as availability allows.
+ * - Remaining projects are filled randomly by members of other subjects.
+ */
+export function computeSubjectPrioritySupportAssignments(projects = [], members = [], round = 'ជុំទី១', random = Math.random) {
   const roundProjects = projects
     .map(normalizeProjectRecord)
     .filter((p) => !round || p.round === round);
@@ -401,111 +510,10 @@ export function computeSubjectPrioritySupportAssignments(projects = [], members 
     throw new Error('មិនមានគម្រោងសម្រាប់ចាត់តាំងគណៈកម្មការជួយគាំទ្រទេ។');
   }
 
-  const total = roundProjects.length;
-  const k = members.length;
-  const baseQuota = Math.floor(total / k);
-  const remainder = total % k;
-
-  const quotaMap = new Map();
-  const loadMap = new Map();
-  const sameSubjectCountMap = new Map();
-  const ownMentoredCountMap = new Map();
-  const crossSubjectCountMap = new Map();
-
-  members.forEach((m, idx) => {
-    quotaMap.set(m.id, baseQuota + (idx < remainder ? 1 : 0));
-    loadMap.set(m.id, 0);
-    sameSubjectCountMap.set(m.id, 0);
-    ownMentoredCountMap.set(m.id, 0);
-    crossSubjectCountMap.set(m.id, 0);
-  });
-
+  const owned = matchSupportMembers(roundProjects, members, random);
   const assignedByProjectId = new Map();
-
-  const isOwnMentoredProject = (project, member) => {
-    if (project.mentorId && member.id && project.mentorId === member.id) return true;
-    const pKey = normalizeKhmerNameKey(project.mentorNameKm);
-    const mKey = normalizeKhmerNameKey(member.nameKm);
-    return Boolean(pKey && mKey && pKey === mKey);
-  };
-
-  // STEP 1: Max Same-Subject Priority (INCLUDING member's own mentored clubs first)
   for (const m of members) {
-    const mSubj = canonicalSubjectKey(m.subjectKm);
-    if (!mSubj) continue;
-
-    const sameSubjectCandidates = roundProjects
-      .filter((p) => !assignedByProjectId.has(p.id) && canonicalSubjectKey(p.subjectKm) === mSubj)
-      .sort((a, b) => {
-        const ownA = isOwnMentoredProject(a, m) ? 0 : 1;
-        const ownB = isOwnMentoredProject(b, m) ? 0 : 1;
-        if (ownA !== ownB) return ownA - ownB;
-        const mentorCmp = (a.mentorNameKm || '').localeCompare(b.mentorNameKm || '');
-        if (mentorCmp !== 0) return mentorCmp;
-        return (a.code || '').localeCompare(b.code || '');
-      });
-
-    for (const proj of sameSubjectCandidates) {
-      if (loadMap.get(m.id) >= quotaMap.get(m.id)) break;
-      assignedByProjectId.set(proj.id, m);
-      loadMap.set(m.id, loadMap.get(m.id) + 1);
-      sameSubjectCountMap.set(m.id, sameSubjectCountMap.get(m.id) + 1);
-      if (isOwnMentoredProject(proj, m)) {
-        ownMentoredCountMap.set(m.id, ownMentoredCountMap.get(m.id) + 1);
-      }
-    }
-  }
-
-  // STEP 2: Cross-Subject Quota Fill to balance all remaining unassigned projects evenly
-  const remainingProjects = roundProjects
-    .filter((p) => !assignedByProjectId.has(p.id))
-    .sort((a, b) => {
-      const subjCmp = canonicalSubjectKey(a.subjectKm).localeCompare(canonicalSubjectKey(b.subjectKm));
-      if (subjCmp !== 0) return subjCmp;
-      const mentorCmp = (a.mentorId || a.mentorNameKm || '').localeCompare(b.mentorId || b.mentorNameKm || '');
-      if (mentorCmp !== 0) return mentorCmp;
-      return (a.code || '').localeCompare(b.code || '');
-    });
-
-  const memberByMentor = new Map();
-  for (const [pid, member] of assignedByProjectId.entries()) {
-    const p = roundProjects.find((x) => x.id === pid);
-    const mKey = p?.mentorId || p?.mentorNameKm;
-    if (mKey && !memberByMentor.has(mKey)) memberByMentor.set(mKey, member.id);
-  }
-
-  for (const proj of remainingProjects) {
-    const underQuota = members.filter((m) => loadMap.get(m.id) < quotaMap.get(m.id));
-    const pool = underQuota.length > 0 ? underQuota : [...members];
-    const mentorKey = proj.mentorId || proj.mentorNameKm;
-    const preferredMemberId = mentorKey ? memberByMentor.get(mentorKey) : null;
-
-    pool.sort((a, b) => {
-      const prefA = preferredMemberId && a.id === preferredMemberId ? 0 : 1;
-      const prefB = preferredMemberId && b.id === preferredMemberId ? 0 : 1;
-      if (prefA !== prefB) return prefA - prefB;
-
-      const loadDiff = loadMap.get(a.id) - loadMap.get(b.id);
-      if (loadDiff !== 0) return loadDiff;
-      const remDiff = (quotaMap.get(b.id) - loadMap.get(b.id)) - (quotaMap.get(a.id) - loadMap.get(a.id));
-      if (remDiff !== 0) return remDiff;
-      return a.id.localeCompare(b.id);
-    });
-
-    const chosen = pool[0];
-    assignedByProjectId.set(proj.id, chosen);
-    loadMap.set(chosen.id, loadMap.get(chosen.id) + 1);
-    if (canonicalSubjectKey(proj.subjectKm) === canonicalSubjectKey(chosen.subjectKm)) {
-      sameSubjectCountMap.set(chosen.id, sameSubjectCountMap.get(chosen.id) + 1);
-    } else {
-      crossSubjectCountMap.set(chosen.id, crossSubjectCountMap.get(chosen.id) + 1);
-    }
-    if (isOwnMentoredProject(proj, chosen)) {
-      ownMentoredCountMap.set(chosen.id, ownMentoredCountMap.get(chosen.id) + 1);
-    }
-    if (mentorKey && !memberByMentor.has(mentorKey)) {
-      memberByMentor.set(mentorKey, chosen.id);
-    }
+    for (const p of owned.get(m.id)) assignedByProjectId.set(p.id, m);
   }
 
   const nowIso = new Date().toISOString();
@@ -541,24 +549,25 @@ export function computeSubjectPrioritySupportAssignments(projects = [], members 
   }
 
   const supportDocs = Array.from(docMap.values());
-  const memberSummary = members.map((m) => ({
-    id: m.id,
-    nameKm: m.nameKm || m.nameEn,
-    subjectKm: m.subjectKm || '-',
-    quota: quotaMap.get(m.id),
-    totalAssigned: loadMap.get(m.id),
-    sameSubjectCount: sameSubjectCountMap.get(m.id),
-    ownMentoredCount: ownMentoredCountMap.get(m.id),
-    crossSubjectCount: crossSubjectCountMap.get(m.id),
-  }));
+  const memberSummary = members.map((m) => {
+    const mine = owned.get(m.id);
+    const subj = canonicalSubjectKey(m.subjectKm);
+    const sameSubjectCount = mine.filter((p) => subj && canonicalSubjectKey(p.subjectKm) === subj).length;
+    return {
+      id: m.id,
+      nameKm: m.nameKm || m.nameEn,
+      subjectKm: m.subjectKm || '-',
+      totalAssigned: mine.length,
+      sameSubjectCount,
+      crossSubjectCount: mine.length - sameSubjectCount,
+    };
+  });
 
   return { updatedProjects, supportDocs, memberSummary };
 }
 
 /**
- * Auto-balance Support Committee assignments using the Vice-Chair's 2-Step Subject-Priority Rule:
- * Step 1: Max same-subject priority (including member's own mentored clubs)
- * Step 2: Cross-subject quota fill to balance evenly across all selected support members.
+ * Auto-balance Support Committee assignments (see computeSubjectPrioritySupportAssignments) and persist them.
  */
 export async function autoBalanceSupportCommittee(supportMemberIds = [], round = 'ជុំទី១', actor) {
   if (!canManageCommittee(actor)) {
@@ -709,6 +718,7 @@ export async function applyBTSupportCommitteePreset(round = 'ជុំទី១'
 
   const mentorRows = groupMentorsForSupport(projects, existingSupport, round);
   const docsToSave = [];
+  const skippedSelfMentors = [];
 
   for (const m of mentorRows) {
     const mKey = normalizeKhmerNameKey(m.mentorNameKm);
@@ -723,7 +733,9 @@ export async function applyBTSupportCommitteePreset(round = 'ជុំទី១'
       }
     }
 
-    if (matchedSupport) {
+    if (matchedSupport && isOwnSupportProject(m, matchedSupport)) {
+      skippedSelfMentors.push(m.mentorNameKm);
+    } else if (matchedSupport) {
       docsToSave.push({
         id: `sup_${round}_${m.mentorId}`,
         round,
@@ -746,5 +758,6 @@ export async function applyBTSupportCommitteePreset(round = 'ជុំទី១'
     matchedMentors: docsToSave.length,
     totalMentors: mentorRows.length,
     createdCommitteeUsers,
+    skippedSelfMentors,
   };
 }
