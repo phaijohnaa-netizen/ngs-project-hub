@@ -91,6 +91,28 @@ service cloud.firestore {
                    || (settingId == 'registration' && isProjectLead());
     }
 
+    // ==================== MENTOR REPORTS COLLECTION (ngs_mentor_reports) ====================
+    // Doc id: mr_{projectId}_{YYYY-MM}; owner field: mentorId (the project's mentor uid)
+    match /ngs_mentor_reports/{reportId} {
+      // app.js loads the whole collection via getDocs() (no where-clause), so a per-owner read rule
+      // would reject the query. Reads are therefore open to signed-in users (same as ngs_projects);
+      // the client filters to the mentor's own projects.
+      allow read: if isSignedIn();
+
+      // Mentor can create a report only for themselves; committee managers can create for any mentor
+      allow create: if isCommitteeManager()
+                    || (isSignedIn() && request.resource.data.mentorId == request.auth.uid);
+
+      // Mentor can update only their own report and cannot reassign ownership
+      allow update: if isCommitteeManager()
+                    || (isSignedIn()
+                        && resource.data.mentorId == request.auth.uid
+                        && request.resource.data.mentorId == request.auth.uid);
+
+      // App never deletes reports; restrict to committee managers
+      allow delete: if isCommitteeManager();
+    }
+
     // ==================== SUPPORT COMMITTEE COLLECTION (ngs_support) ====================
     match /ngs_support/{supportId} {
       allow read: if isSignedIn();
