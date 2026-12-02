@@ -1,6 +1,6 @@
 /**
  * NGS Project Hub — Official School Data Constants
- * Campuses, 16 Subjects (KM -> EN -> 2-letter Code), 15 Project Types, Roles,
+ * Campuses, 16 Subjects (KM -> EN -> 2-letter Code), 11 Project Types, Roles,
  * Rounds & Evaluation Statuses (Step 2)
  */
 
@@ -40,11 +40,7 @@ export const PROJECT_TYPES = [
   'អ្នកនិពន្ធ',
   'អំណានអស្ចារ្យ(ខ្មែរ)',
   'អំណានអស្ចារ្យ(អង់គ្លេស)',
-  'សិល្បៈ',
-  'ក្លឹបព័ត៌មាន',
-  'ក្លឹបនិទានរឿង',
   'ដុតនំ',
-  'ផ្សេងៗ',
 ];
 
 export const ROLES = {
@@ -88,13 +84,24 @@ export const SHORTLIST_STATUSES = [
   'មិនជាប់',
 ];
 
-export const PROJECT_MODULES = [
-  { key: 'ផលិតផល', labelKm: 'ផលិតផល', labelEn: 'Product', badgeClass: 'badge-primary' },
-  { key: 'ស្រាវជ្រាវ', labelKm: 'ស្រាវជ្រាវ', labelEn: 'Research', badgeClass: 'badge-info' },
-  { key: 'ពិសោធន៍', labelKm: 'ពិសោធន៍', labelEn: 'Experiment', badgeClass: 'badge-warning' },
-];
+const MODULE_BADGE_CLASSES = {
+  ផលិតផល: 'badge-primary',
+  ពិសោធន៍: 'badge-warning',
+  ស្រាវជ្រាវ: 'badge-info',
+  'និយាយសាធារណៈ(ខ្មែរ)': 'badge-success',
+  'និយាយសាធារណៈ(អង់គ្លេស)': 'badge-success',
+  'តស៊ូមតិ(ខ្មែរ)': 'badge-danger',
+  'តស៊ូមតិ(អង់គ្លេស)': 'badge-danger',
+  អ្នកនិពន្ធ: 'badge-gold',
+  'អំណានអស្ចារ្យ(ខ្មែរ)': 'badge-info',
+  'អំណានអស្ចារ្យ(អង់គ្លេស)': 'badge-info',
+  ដុតនំ: 'badge-warning',
+};
 
-export const PROJECT_MODULE_KEYS = PROJECT_MODULES.map((m) => m.key);
+// A project's module is its official project type.
+export const PROJECT_MODULES = PROJECT_TYPES.map((key) => ({ key, badgeClass: MODULE_BADGE_CLASSES[key] }));
+
+export const PROJECT_MODULE_KEYS = PROJECT_TYPES;
 
 /**
  * Comparison key for module / project-type text. Khmer typed in Excel can look identical but differ in
@@ -107,40 +114,32 @@ function moduleMatchKey(str) {
     .replace(/េា/g, 'ោ');
 }
 
-const RESEARCH_TYPE_KEYWORDS = [
-  'ស្រាវជ្រាវ',
-  'អ្នកនិពន្ធ',
-  'និយាយសាធារណៈ',
-  'តស៊ូមតិ',
-  'អំណាន',
-  'ក្លឹបព័ត៌មាន',
-  'ក្លឹបនិទានរឿង',
-].map(moduleMatchKey);
-
 /**
- * Module that a projectType explicitly maps to, or '' when it maps to none.
+ * Official project type matching the given text (ignoring spacing / Khmer typing variants), or ''.
  */
 export function matchModuleFromType(projectType) {
   const t = moduleMatchKey(projectType);
-  if (t.includes(moduleMatchKey('ពិសោធ'))) return 'ពិសោធន៍';
-  if (RESEARCH_TYPE_KEYWORDS.some((k) => t.includes(k))) return 'ស្រាវជ្រាវ';
-  if (t === moduleMatchKey('ផលិតផល')) return 'ផលិតផល';
-  return '';
+  return PROJECT_TYPES.find((k) => moduleMatchKey(k) === t) || '';
 }
 
 /**
- * Resolve one of the 3 standardized project modules (ផលិតផល / ស្រាវជ្រាវ / ពិសោធន៍).
- * Falls back to inferring from legacy projectType when module is unset.
+ * Canonical spelling for an official project type; unrecognized text is kept (cleaned), never remapped.
+ */
+export function canonicalProjectType(projectType) {
+  return matchModuleFromType(projectType) || normalizeText(projectType);
+}
+
+/**
+ * Resolve a project's module directly from projectType. The stored module is used only when
+ * projectType is empty. Returns '' when neither is an official type.
  */
 export function inferProjectModule(moduleVal, projectType = '') {
-  const m = moduleMatchKey(moduleVal);
-  const key = PROJECT_MODULE_KEYS.find((k) => moduleMatchKey(k) === m);
-  return key || matchModuleFromType(projectType) || 'ផលិតផល';
+  return matchModuleFromType(normalizeText(projectType) ? projectType : moduleVal);
 }
 
 export function getProjectModuleMeta(moduleKey) {
-  const key = inferProjectModule(moduleKey);
-  return PROJECT_MODULES.find((m) => m.key === key) || PROJECT_MODULES[0];
+  const key = matchModuleFromType(moduleKey);
+  return PROJECT_MODULES.find((m) => m.key === key) || { key: '', badgeClass: 'badge-muted' };
 }
 
 // ==================== OFFICIAL SCORING RUBRICS (PART A & PART B) ====================
@@ -197,6 +196,13 @@ export const MODULE_RUBRIC_HINTS = {
     hint: 'ផ្តោតលើសម្មតិកម្ម ការគ្រប់គ្រងអថេរ សម្ភារៈ/ឧបករណ៍ ដំណើរការពិសោធន៍ជាក់ស្តែង ភាពត្រឹមត្រូវនៃទិន្នន័យ និងការបកស្រាយលទ្ធផលពិសោធន៍ (ចំណុចទី១០-១៣ សៀវភៅ និងចំណុចទី៩-១១ វីដេអូ)។',
   },
 };
+
+export function getModuleRubricHint(moduleKey) {
+  return MODULE_RUBRIC_HINTS[moduleKey] || {
+    title: `ការណែនាំសម្រាប់ម៉ូឌុល ${moduleKey || 'មិនទាន់កំណត់'}`,
+    hint: 'វាយតម្លៃតាមលក្ខណៈវិនិច្ឆ័យសៀវភៅរបាយការណ៍ (Part A) និងវីដេអូបង្ហាញស្នាដៃ (Part B)។',
+  };
+}
 
 export const ROUND_SCORING_GUIDANCE = {
   ជុំទី១: 'ជុំទី១៖ វាយតម្លៃសៀវភៅរបាយការណ៍ (Part A) និង/ឬ វីដេអូបង្ហាញស្នាដៃ (Part B) ដើម្បីជ្រើសរើសក្រុមជាប់បញ្ជីខ្លី (≥ 50 ពិន្ទុ)។',

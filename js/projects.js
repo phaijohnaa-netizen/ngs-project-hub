@@ -4,7 +4,7 @@
  */
 
 import { dbAdapter, draftManager, generateId } from './firebase-config.js';
-import { PROJECT_MODULE_KEYS, ROUNDS, getSubjectCode, getSubjectEn, inferProjectModule, matchModuleFromType, normalizeText } from './constants.js';
+import { PROJECT_MODULE_KEYS, ROUNDS, canonicalProjectType, getSubjectCode, getSubjectEn, inferProjectModule, normalizeText } from './constants.js';
 import {
   canAddProject,
   canBulkManageProjects,
@@ -150,20 +150,13 @@ export function evaluateCompleteness(project) {
 }
 
 /**
- * Resolve a project's module. A projectType that explicitly maps to a module wins over the stored
- * value (which may be a stale 'ផលិតផល'); otherwise the stored module is kept.
- */
-function resolveProjectModule(moduleVal, projectType) {
-  return matchModuleFromType(projectType) || inferProjectModule(moduleVal, projectType);
-}
-
-/**
  * Ensure Step 2 evaluation/scoring fields exist with safe defaults.
  */
 export function normalizeProjectRecord(p) {
   const evalStatus = p.evalStatus || 'រង់ចាំពិនិត្យ';
   const round = ROUNDS.includes(p.round) ? p.round : 'ជុំទី១';
-  const module = resolveProjectModule(p.module, p.projectType);
+  const projectType = canonicalProjectType(p.projectType);
+  const module = inferProjectModule(p.module, projectType);
   return {
     round,
     module,
@@ -186,11 +179,12 @@ export function normalizeProjectRecord(p) {
     ...p,
     round,
     module,
+    projectType,
   };
 }
 
 /**
- * Compute summary counts by 3 standardized modules (ផលិតផល / ស្រាវជ្រាវ / ពិសោធន៍) and rounds (ជុំទី១ / ជុំទី២).
+ * Compute summary counts by official module (project type; '' = unrecognized) and rounds (ជុំទី១ / ជុំទី២).
  */
 export function computeProjectModuleRoundSummary(projects = []) {
   const byModule = {};
@@ -265,8 +259,8 @@ export async function saveProject(projectInput, user, settings) {
     ? (normalizeText(projectInput.evalStatus) || existing?.evalStatus || 'រង់ចាំពិនិត្យ')
     : (existing?.evalStatus || 'រង់ចាំពិនិត្យ');
 
-  const projectType = normalizeText(projectInput.projectType);
-  const module = resolveProjectModule(projectInput.module || existing?.module, projectType);
+  const projectType = canonicalProjectType(projectInput.projectType);
+  const module = inferProjectModule(projectInput.module || existing?.module, projectType);
 
   const record = normalizeProjectRecord({
     ...(existing || {}),

@@ -213,14 +213,12 @@
             </div>
           </div>
 
-          <!-- Phase 2: 3 Project Modules & Round 1/2 Breakdown Bar -->
+          <!-- Phase 2: Project Modules & Round 1/2 Breakdown Bar -->
           <div id="projects-module-round-summary" class="card toolbar-card" style="padding:10px 16px;">
             <div class="filters-row" style="justify-content:space-between;gap:8px;">
               <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
-                <span class="small text-muted"><strong>ម៉ូឌុលទាំង ៣៖</strong></span>
-                <span class="badge badge-primary" id="stat-mod-product">ផលិតផល (Product)៖ 0</span>
-                <span class="badge badge-info" id="stat-mod-research">ស្រាវជ្រាវ (Research)៖ 0</span>
-                <span class="badge badge-warning" id="stat-mod-experiment">ពិសោធន៍ (Experiment)៖ 0</span>
+                <span class="small text-muted"><strong>ម៉ូឌុលទាំង ១១៖</strong></span>
+                <div id="stat-modules" style="display:contents;"></div>
               </div>
               <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
                 <span class="small text-muted"><strong>តាមជុំ៖</strong></span>
@@ -241,9 +239,6 @@
               </select>
               <select id="filter-module" class="input-control">
                 <option value="">ម៉ូឌុលទាំងអស់ (Module)</option>
-                <option value="ផលិតផល">ផលិតផល (Product)</option>
-                <option value="ស្រាវជ្រាវ">ស្រាវជ្រាវ (Research)</option>
-                <option value="ពិសោធន៍">ពិសោធន៍ (Experiment)</option>
               </select>
               <select id="filter-campus" class="input-control">
                 <option value="">សាខាទាំងអស់ (Campus)</option>
@@ -885,9 +880,6 @@
           <div class="form-group">
             <label for="proj-module">ម៉ូឌុលគម្រោង (Module) *</label>
             <select id="proj-module" class="input-control" required>
-              <option value="ផលិតផល">ផលិតផល (Product)</option>
-              <option value="ស្រាវជ្រាវ">ស្រាវជ្រាវ (Research)</option>
-              <option value="ពិសោធន៍">ពិសោធន៍ (Experiment)</option>
             </select>
           </div>
           <div class="form-group">

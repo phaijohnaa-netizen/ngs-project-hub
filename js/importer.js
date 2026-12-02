@@ -11,6 +11,7 @@ import { dbAdapter, generateId } from './firebase-config.js';
 import {
   getSubjectByKm,
   getSubjectEn,
+  canonicalProjectType,
   inferProjectModule,
   normalizeKhmerNameKey,
   normalizeText,
@@ -273,7 +274,7 @@ export async function parseOfficialExcel(arrayBuffer, selectedCampus = 'BT') {
       mentorPhone: '',
       topicKm,
       topicEn,
-      projectType: cellStr(row, COL.PROJECT_TYPE),
+      projectType: canonicalProjectType(cellStr(row, COL.PROJECT_TYPE)),
       students,
       studentCount: students.length,
       reportLink: cellStr(row, COL.REPORT_LINK),

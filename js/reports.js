@@ -97,7 +97,7 @@ export function computeReportAggregates(allProjects = [], users = [], supportAss
   // Breakdown by Project Type
   const typeMap = new Map();
   for (const p of projects) {
-    const key = p.projectType || 'ផ្សេងៗ';
+    const key = p.projectType || 'មិនទាន់កំណត់';
     typeMap.set(key, (typeMap.get(key) || 0) + 1);
   }
   const byProjectType = Array.from(typeMap.entries())
@@ -698,7 +698,7 @@ export function renderMonthlyMentorReportHtml(project, reportData, reportSetting
             <th style="text-align:left;">គ្រូដឹកនាំគម្រោង</th>
             <td><strong>${escapeHtml(project.mentorNameKm || project.mentorNameEn || '-')}</strong></td>
             <th style="text-align:left;">ម៉ូឌុល / ប្រភេទ</th>
-            <td>${escapeHtml(project.module || 'ផលិតផល')} (${escapeHtml(project.projectType || '-')})</td>
+            <td>${escapeHtml(project.projectType || project.module || '-')}</td>
           </tr>
           <tr>
             <th style="text-align:left;">ប្រធានបទគម្រោង</th>

@@ -8,17 +8,19 @@ import {
   BOOK_REPORT_RUBRIC,
   CAMPUSES,
   EVAL_STATUSES,
-  MODULE_RUBRIC_HINTS,
+  PROJECT_MODULE_KEYS,
   PROJECT_TYPES,
   ROLES,
   ROUND_SCORING_GUIDANCE,
   SHORTLIST_STATUSES,
   SUBJECTS,
   VIDEO_PRESENTATION_RUBRIC,
+  getModuleRubricHint,
   getProjectModuleMeta,
   getSubjectEn,
   inferProjectModule,
   isEligibleForEvaluation,
+  matchModuleFromType,
 } from './constants.js';
 import {
   dbAdapter,
@@ -304,6 +306,9 @@ function populateDropdowns() {
   const typeOpts = PROJECT_TYPES.map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
   $('filter-type').innerHTML = `<option value="">ប្រភេទគម្រោងទាំងអស់</option>${typeOpts}`;
   $('proj-type').innerHTML = `<option value="">-- ជ្រើសរើសប្រភេទគម្រោង --</option>${typeOpts}`;
+
+  $('filter-module').innerHTML = `<option value="">ម៉ូឌុលទាំងអស់ (Module)</option>${typeOpts}`;
+  $('proj-module').innerHTML = `<option value="">-- ជ្រើសរើសម៉ូឌុល --</option>${typeOpts}`;
 
   $('proj-shortlist').innerHTML = SHORTLIST_STATUSES.map(
     (s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`
@@ -626,9 +631,13 @@ function renderProjectsView() {
   $('stat-incomplete-projects').textContent = toKhmerDigits(list.length - completeCount);
   $('stat-total-students').textContent = toKhmerDigits(totalStudents);
   const modRound = computeProjectModuleRoundSummary(list);
-  if ($('stat-mod-product')) $('stat-mod-product').innerHTML = `ផលិតផល (Product)៖ <span class="muol-num">${toKhmerDigits(modRound.byModule['ផលិតផល'] || 0)}</span>`;
-  if ($('stat-mod-research')) $('stat-mod-research').innerHTML = `ស្រាវជ្រាវ (Research)៖ <span class="muol-num">${toKhmerDigits(modRound.byModule['ស្រាវជ្រាវ'] || 0)}</span>`;
-  if ($('stat-mod-experiment')) $('stat-mod-experiment').innerHTML = `ពិសោធន៍ (Experiment)៖ <span class="muol-num">${toKhmerDigits(modRound.byModule['ពិសោធន៍'] || 0)}</span>`;
+  if ($('stat-modules')) {
+    // '' counts projects whose type is empty or not official; shown only when present.
+    const keys = modRound.byModule[''] ? [...PROJECT_MODULE_KEYS, ''] : PROJECT_MODULE_KEYS;
+    $('stat-modules').innerHTML = keys
+      .map((k) => `<span class="badge ${getProjectModuleMeta(k).badgeClass}">${escapeHtml(k || 'មិនទាន់កំណត់')}៖ <span class="muol-num">${toKhmerDigits(modRound.byModule[k] || 0)}</span></span>`)
+      .join('');
+  }
   if ($('stat-round-1')) $('stat-round-1').innerHTML = `ជុំទី១៖ <span class="muol-num">${toKhmerDigits(modRound.byRound['ជុំទី១'] || 0)}</span>`;
   if ($('stat-round-2')) $('stat-round-2').innerHTML = `ជុំទី២៖ <span class="muol-num">${toKhmerDigits(modRound.byRound['ជុំទី២'] || 0)}</span>`;
   $('th-select-all')?.classList.toggle('hidden', !canBulk);
@@ -685,8 +694,7 @@ function renderProjectsView() {
             <div class="topic-en">${escapeHtml(p.topicEn || '')}</div>
           </td>
           <td>
-            <span class="badge ${getProjectModuleMeta(p.module).badgeClass}">${escapeHtml(p.module || 'ផលិតផល')}</span>
-            <div class="topic-en">${escapeHtml(p.projectType || '-')}</div>
+            <span class="badge ${getProjectModuleMeta(p.module).badgeClass}">${escapeHtml(p.module || p.projectType || '-')}</span>
           </td>
           <td>
             <div>${escapeHtml(p.mentorNameKm || '-')}</div>
@@ -789,7 +797,7 @@ function collectProjectFormDraft() {
   return {
     campus: $('proj-campus').value,
     round: $('proj-round').value,
-    module: $('proj-module')?.value || 'ផលិតផល',
+    module: $('proj-module')?.value || '',
     evalStatus: $('proj-eval-status').value,
     code: $('proj-code').value,
     subjectKm: $('proj-subject-km').value,
@@ -815,7 +823,7 @@ function applyProjectFormValues(source) {
   if ($('proj-module')) $('proj-module').value = inferProjectModule(source.module, source.projectType);
   if (source.subjectKm !== undefined) $('proj-subject-km').value = source.subjectKm;
   $('proj-subject-en').value = source.subjectEn || getSubjectEn($('proj-subject-km').value);
-  if (source.projectType !== undefined) $('proj-type').value = source.projectType;
+  if (source.projectType !== undefined) $('proj-type').value = matchModuleFromType(source.projectType);
   if (source.shortList) $('proj-shortlist').value = source.shortList;
   if (source.evalStatus) $('proj-eval-status').value = source.evalStatus;
   if (source.mentorId && $('proj-mentor-select')) $('proj-mentor-select').value = source.mentorId;
@@ -880,7 +888,7 @@ function openProjectModal(project = null, skipDraftCheck = false) {
   if ($('proj-module')) $('proj-module').value = inferProjectModule(project?.module, project?.projectType);
   $('proj-subject-km').value = project?.subjectKm || (isMentor(state.user) ? state.user.subjectKm || '' : '');
   $('proj-subject-en').value = project?.subjectEn || getSubjectEn($('proj-subject-km').value);
-  $('proj-type').value = project?.projectType || '';
+  $('proj-type').value = matchModuleFromType(project?.projectType);
   $('proj-shortlist').value = project?.shortList || 'រង់ចាំពិនិត្យ';
   $('proj-shortlist').disabled = !isAdmin(state.user);
   $('proj-eval-status').value = project?.evalStatus || 'រង់ចាំពិនិត្យ';
@@ -1545,11 +1553,11 @@ function openScoringModal(project) {
 
   // Module & Round specific rubric guidance hint
   const modKey = inferProjectModule(project.module, project.projectType);
-  const modHint = MODULE_RUBRIC_HINTS[modKey] || MODULE_RUBRIC_HINTS['ផលិតផល'];
+  const modHint = getModuleRubricHint(modKey);
   const roundHint = ROUND_SCORING_GUIDANCE[project.round || 'ជុំទី១'] || '';
   if ($('scoring-module-hint')) {
     $('scoring-module-hint').innerHTML = `
-      <div><strong>${escapeHtml(modHint.title)}</strong> • <span class="badge ${getProjectModuleMeta(modKey).badgeClass}">${escapeHtml(modKey)}</span> <span class="badge badge-info">${escapeHtml(project.round || 'ជុំទី១')}</span></div>
+      <div><strong>${escapeHtml(modHint.title)}</strong> • <span class="badge ${getProjectModuleMeta(modKey).badgeClass}">${escapeHtml(modKey || project.projectType || '-')}</span> <span class="badge badge-info">${escapeHtml(project.round || 'ជុំទី១')}</span></div>
       <div style="margin-top:3px;">${escapeHtml(modHint.hint)}</div>
       ${roundHint ? `<div class="small text-muted" style="margin-top:2px;">${escapeHtml(roundHint)}</div>` : ''}
     `;
@@ -1710,7 +1718,7 @@ function bindEvents() {
   // Manual Refresh button
   $('refresh-data-btn').addEventListener('click', () => loadAllData(true));
 
-  // Project filters (including Phase 2 3-module & Round 1/2 filters)
+  // Project filters (including module & Round 1/2 filters)
   ['filter-search', 'filter-round', 'filter-module', 'filter-campus', 'filter-subject', 'filter-type', 'filter-completeness'].forEach((id) => {
     $(id)?.addEventListener('input', renderProjectsView);
     $(id)?.addEventListener('change', renderProjectsView);
@@ -1718,6 +1726,10 @@ function bindEvents() {
 
   $('proj-type')?.addEventListener('change', () => {
     if ($('proj-module')) $('proj-module').value = inferProjectModule('', $('proj-type').value);
+  });
+  // Module and project type are the same list, so keep both selects in step.
+  $('proj-module')?.addEventListener('change', () => {
+    $('proj-type').value = $('proj-module').value;
   });
 
   $('add-project-btn').addEventListener('click', () => openProjectModal(null));
