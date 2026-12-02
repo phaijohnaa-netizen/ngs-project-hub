@@ -503,7 +503,7 @@ export function downloadSampleExcelTemplate() {
   rows.push(['ព្រះរាជាណាចក្រកម្ពុជា']);
   rows.push(['ជាតិ សាសនា ព្រះមហាក្សត្រ']);
   rows.push(['សាលារៀនជំនាន់ថ្មី (New Generation School)']);
-  rows.push(['បញ្ជីចុះឈ្មោះគម្រោងសិស្ស — សាខាបាក់ទូក (BT)']);
+  rows.push(['បញ្ជីចុះឈ្មោះគម្រោងសិស្ស — សាខាបឹងត្របែក (BT)']);
   rows.push([]);
   rows.push([]);
   rows.push([]);
