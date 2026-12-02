@@ -126,6 +126,66 @@ export function getProjectModuleMeta(moduleKey) {
   return PROJECT_MODULES.find((m) => m.key === key) || PROJECT_MODULES[0];
 }
 
+// ==================== OFFICIAL SCORING RUBRICS (PART A & PART B) ====================
+export const BOOK_REPORT_RUBRIC = [
+  { id: 'book_01', no: 1, labelKm: 'ការរចនាក្របសៀវភៅ', max: 5 },
+  { id: 'book_02', no: 2, labelKm: 'មូលន័យសង្ខេប ៥ចំណុច', max: 5 },
+  { id: 'book_03', no: 3, labelKm: 'មាតិកា', max: 5 },
+  { id: 'book_04', no: 4, labelKm: 'សាវតាស្រាវជ្រាវ', max: 5 },
+  { id: 'book_05', no: 5, labelKm: 'គោលបំណងស្រាវជ្រាវ', max: 5 },
+  { id: 'book_06', no: 6, labelKm: 'សំណួរស្រាវជ្រាវ', max: 5 },
+  { id: 'book_07', no: 7, labelKm: 'សារៈប្រយោជន៍', max: 5 },
+  { id: 'book_08', no: 8, labelKm: 'ផែនការសកម្មភាព និងថវិកា', max: 5 },
+  { id: 'book_09', no: 9, labelKm: 'សំយោគឯកសារ', max: 5 },
+  { id: 'book_10', no: 10, labelKm: 'គម្រោងផែនការស្រាវជ្រាវ', max: 5 },
+  { id: 'book_11', no: 11, labelKm: 'សម្ភារៈ/ឧបករណ៍', max: 5 },
+  { id: 'book_12', no: 12, labelKm: 'ដំណើរការ', max: 5 },
+  { id: 'book_13', no: 13, labelKm: 'លទ្ធផល', max: 5 },
+  { id: 'book_14', no: 14, labelKm: 'សន្និដ្ឋាន និងអនុសាសន៍', max: 5 },
+  { id: 'book_15', no: 15, labelKm: 'ឯកសារយោង APA', max: 5 },
+  { id: 'book_16', no: 16, labelKm: 'អក្ខរាវិរុទ្ធ', max: 5 },
+  { id: 'book_17', no: 17, labelKm: 'របៀបរៀបរយ', max: 5 },
+  { id: 'book_18', no: 18, labelKm: 'ទំហំអក្សរ', max: 5 },
+  { id: 'book_19', no: 19, labelKm: 'ប្រភេទអក្សរ Siemreap & Muol Light', max: 5 },
+  { id: 'book_20', no: 20, labelKm: 'ផ្សារភ្ជាប់ជីវិតប្រចាំថ្ងៃ', max: 5 },
+];
+
+export const VIDEO_PRESENTATION_RUBRIC = [
+  { id: 'vid_01', no: 1, labelKm: 'រយៈពេល ៣-៥ នាទី', max: 10 },
+  { id: 'vid_02', no: 2, labelKm: 'ការណែនាំក្រុម/គ្រូ/ប្រធានបទ', max: 10 },
+  { id: 'vid_03', no: 3, labelKm: 'បច្ចេកទេសសំឡេង/រូបភាព/សហការ', max: 10 },
+  { id: 'vid_04', no: 4, labelKm: 'ភាពទាក់ទាញ និងច្នៃប្រឌិត', max: 5 },
+  { id: 'vid_05', no: 5, labelKm: 'បង្ហាញបញ្ហាស្រាវជ្រាវ', max: 10 },
+  { id: 'vid_06', no: 6, labelKm: 'គោលបំណង', max: 10 },
+  { id: 'vid_07', no: 7, labelKm: 'សំណួរស្រាវជ្រាវ', max: 10 },
+  { id: 'vid_08', no: 8, labelKm: 'សារៈប្រយោជន៍', max: 10 },
+  { id: 'vid_09', no: 9, labelKm: 'ឧបករណ៍ស្រាវជ្រាវ', max: 5 },
+  { id: 'vid_10', no: 10, labelKm: 'ដំណើរការស្រាវជ្រាវជាក់ស្តែង', max: 5 },
+  { id: 'vid_11', no: 11, labelKm: 'បកស្រាយលទ្ធផល/ផលិតផល/ពិសោធន៍ជាក់ស្តែង', max: 10 },
+  { id: 'vid_12', no: 12, labelKm: 'សេចក្តីសន្និដ្ឋាន', max: 5 },
+  { id: 'vid_13', no: 13, labelKm: 'អនុសាសន៍', max: 5 },
+];
+
+export const MODULE_RUBRIC_HINTS = {
+  ផលិតផល: {
+    title: 'ការណែនាំសម្រាប់ម៉ូឌុល ផលិតផល (Product)',
+    hint: 'ផ្តោតលើភាពច្នៃប្រឌិត គុណភាពផលិតផលសម្រេច សុវត្ថិភាព ការធ្វើតេស្តប្រើប្រាស់ជាក់ស្តែង (ចំណុចទី១១-១៣ សៀវភៅ និងចំណុចទី១១ វីដេអូ) និងការផ្សារភ្ជាប់ជីវិតប្រចាំថ្ងៃ។',
+  },
+  ស្រាវជ្រាវ: {
+    title: 'ការណែនាំសម្រាប់ម៉ូឌុល ស្រាវជ្រាវ (Research)',
+    hint: 'ផ្តោតលើសាវតា សំណួរស្រាវជ្រាវ សំយោគឯកសារ វិធីសាស្រ្តប្រមូលទិន្នន័យ ការវិភាគលទ្ធផល និងឯកសារយោងតាមទម្រង់ APA (ចំណុចទី៤-១៥ សៀវភៅ និងចំណុចទី៥-១១ វីដេអូ)។',
+  },
+  ពិសោធន៍: {
+    title: 'ការណែនាំសម្រាប់ម៉ូឌុល ពិសោធន៍ (Experiment)',
+    hint: 'ផ្តោតលើសម្មតិកម្ម ការគ្រប់គ្រងអថេរ សម្ភារៈ/ឧបករណ៍ ដំណើរការពិសោធន៍ជាក់ស្តែង ភាពត្រឹមត្រូវនៃទិន្នន័យ និងការបកស្រាយលទ្ធផលពិសោធន៍ (ចំណុចទី១០-១៣ សៀវភៅ និងចំណុចទី៩-១១ វីដេអូ)។',
+  },
+};
+
+export const ROUND_SCORING_GUIDANCE = {
+  ជុំទី១: 'ជុំទី១៖ វាយតម្លៃសៀវភៅរបាយការណ៍ (Part A) និង/ឬ វីដេអូបង្ហាញស្នាដៃ (Part B) ដើម្បីជ្រើសរើសក្រុមជាប់បញ្ជីខ្លី (≥ 50 ពិន្ទុ)។',
+  ជុំទី២: 'ជុំទី២៖ វាយតម្លៃផ្តាច់ព្រ័ត្រលើសៀវភៅរបាយការណ៍ពេញលេញ (Part A) និងវីដេអូ/បទបង្ហាញលទ្ធផលជាក់ស្តែង (Part B) ដើម្បីកំណត់ចំណាត់ថ្នាក់។',
+};
+
 export const ROUNDS = ['ជុំទី១', 'ជុំទី២'];
 
 export const EVAL_STATUSES = [

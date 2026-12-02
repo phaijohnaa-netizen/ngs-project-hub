@@ -4,6 +4,7 @@
  */
 
 import { dbAdapter, draftManager } from './firebase-config.js';
+import { BOOK_REPORT_RUBRIC, VIDEO_PRESENTATION_RUBRIC } from './constants.js';
 import { canManageCommittee, canViewAllScoring, getUserEvaluatorSlot } from './auth.js';
 import { normalizeProjectRecord } from './projects.js';
 
@@ -17,6 +18,66 @@ export function parseScore(val) {
     throw new Error('ពិន្ទុត្រូវតែជាលេខចន្លោះពី 0 ដល់ 100។');
   }
   return Number(num.toFixed(2));
+}
+
+/**
+ * Compute Part A (Book/Report) and Part B (Video Presentation) totals from itemized rubric inputs
+ * or quick category totals, plus the combined evaluator score (0..100).
+ */
+export function computeRubricTotals({ bookItems = {}, videoItems = {}, bookScore = '', videoScore = '' } = {}) {
+  const sumItems = (rubricDef, valuesMap) => {
+    let hasAny = false;
+    let rawSum = 0;
+    const sanitized = {};
+    for (const item of rubricDef) {
+      const raw = valuesMap?.[item.id];
+      if (raw !== '' && raw !== null && raw !== undefined) {
+        const num = Number(raw);
+        if (!Number.isNaN(num)) {
+          const clamped = Math.max(0, Math.min(item.max, num));
+          sanitized[item.id] = Number(clamped.toFixed(2));
+          rawSum += clamped;
+          hasAny = true;
+        }
+      }
+    }
+    return {
+      hasAny,
+      rawSum: Number(rawSum.toFixed(2)),
+      cappedTotal: hasAny ? Number(Math.min(100, rawSum).toFixed(2)) : null,
+      sanitized,
+    };
+  };
+
+  const bookRes = sumItems(BOOK_REPORT_RUBRIC, bookItems);
+  const videoRes = sumItems(VIDEO_PRESENTATION_RUBRIC, videoItems);
+
+  const quickBook = bookScore === '' || bookScore === null || bookScore === undefined ? null : Math.max(0, Math.min(100, Number(bookScore)));
+  const quickVideo = videoScore === '' || videoScore === null || videoScore === undefined ? null : Math.max(0, Math.min(100, Number(videoScore)));
+
+  const bookTotal = bookRes.hasAny ? bookRes.cappedTotal : (Number.isNaN(quickBook) ? null : quickBook);
+  const videoTotal = videoRes.hasAny ? videoRes.cappedTotal : (Number.isNaN(quickVideo) ? null : quickVideo);
+
+  let combinedScore = null;
+  if (bookTotal !== null && videoTotal !== null) {
+    combinedScore = Number(((bookTotal + videoTotal) / 2).toFixed(2));
+  } else if (bookTotal !== null) {
+    combinedScore = Number(bookTotal.toFixed(2));
+  } else if (videoTotal !== null) {
+    combinedScore = Number(videoTotal.toFixed(2));
+  }
+
+  return {
+    bookTotal,
+    videoTotal,
+    bookRawSum: bookRes.rawSum,
+    videoRawSum: videoRes.rawSum,
+    bookItems: bookRes.sanitized,
+    videoItems: videoRes.sanitized,
+    usedBookItems: bookRes.hasAny,
+    usedVideoItems: videoRes.hasAny,
+    combinedScore,
+  };
 }
 
 /**
@@ -125,7 +186,7 @@ export function getScoringProjectsForUser(allProjects = [], user, round = '') {
  * Submit score (0-100) and optional comment for Evaluator 1 or Evaluator 2,
  * then recalculate average, -20 penalty, Pass/Fail, and round rankings.
  */
-export async function submitProjectScore({ projectId, slot, score, comment = '' }, actor) {
+export async function submitProjectScore({ projectId, slot, score, comment = '', rubric = null }, actor) {
   const allProjects = (await dbAdapter.getCollection('projects')).map(normalizeProjectRecord);
   const target = allProjects.find((p) => p.id === projectId);
   if (!target) throw new Error('រកមិនឃើញគម្រោងទេ។');
@@ -142,17 +203,31 @@ export async function submitProjectScore({ projectId, slot, score, comment = '' 
     throw new Error('អ្នកមិនត្រូវបានចាត់តាំងជាគណៈកម្មការវាយតម្លៃសម្រាប់គម្រោងនេះទេ។');
   }
 
-  const parsedScore = parseScore(score);
+  const rubricCalc = rubric ? computeRubricTotals(rubric) : null;
+  const effectiveScore = score !== '' && score !== null && score !== undefined ? score : rubricCalc?.combinedScore;
+  const parsedScore = parseScore(effectiveScore);
   if (parsedScore === null) {
-    throw new Error('សូមបញ្ចូលពិន្ទុពី 0 ដល់ 100។');
+    throw new Error('សូមបញ្ចូលពិន្ទុពី 0 ដល់ 100 (ឬបំពេញពិន្ទុ Part A / Part B)។');
   }
+
+  const cleanRubric = rubricCalc
+    ? {
+        bookTotal: rubricCalc.bookTotal,
+        videoTotal: rubricCalc.videoTotal,
+        bookItems: rubricCalc.bookItems,
+        videoItems: rubricCalc.videoItems,
+        combinedScore: rubricCalc.combinedScore,
+      }
+    : null;
 
   if (targetSlot === 1) {
     target.score1 = parsedScore;
     target.comment1 = String(comment || '').trim();
+    if (cleanRubric) target.rubric1 = cleanRubric;
   } else {
     target.score2 = parsedScore;
     target.comment2 = String(comment || '').trim();
+    if (cleanRubric) target.rubric2 = cleanRubric;
   }
   target.updatedAt = new Date().toISOString();
 

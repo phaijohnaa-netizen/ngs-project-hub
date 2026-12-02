@@ -5,12 +5,16 @@
  */
 
 import {
+  BOOK_REPORT_RUBRIC,
   CAMPUSES,
   EVAL_STATUSES,
+  MODULE_RUBRIC_HINTS,
   PROJECT_TYPES,
   ROLES,
+  ROUND_SCORING_GUIDANCE,
   SHORTLIST_STATUSES,
   SUBJECTS,
+  VIDEO_PRESENTATION_RUBRIC,
   getProjectModuleMeta,
   getSubjectEn,
   inferProjectModule,
@@ -91,6 +95,7 @@ import {
   runAutoAssignEvaluators,
 } from './evaluators.js';
 import {
+  computeRubricTotals,
   getScoringProgress,
   getScoringProjectsForUser,
   recalculateProjectScoreFields,
@@ -1413,6 +1418,62 @@ function updateScoringLivePreview() {
   box.textContent = `ការគណនាស្វ័យប្រវត្តិ៖ មធ្យមភាគ ${calc.rawAverage}${penaltyText} = ពិន្ទុចុងក្រោយ ${calc.finalScore} → លទ្ធផល៖ ${calc.result}`;
 }
 
+function renderRubricItems(containerId, rubricDef, valuesMap = {}, partKey = 'book') {
+  const container = $(containerId);
+  if (!container) return;
+  container.innerHTML = rubricDef
+    .map((item) => {
+      const val = valuesMap?.[item.id] ?? '';
+      return `
+        <div class="rubric-item-row">
+          <label for="rub_${item.id}"><strong>${item.no}.</strong> ${escapeHtml(item.labelKm)} <span class="text-muted">(/${item.max})</span></label>
+          <input type="number" id="rub_${item.id}" class="input-control rubric-item-input" data-rubric-part="${partKey}" data-rubric-id="${item.id}" min="0" max="${item.max}" step="0.5" value="${escapeHtml(val)}" placeholder="0-${item.max}" />
+        </div>`;
+    })
+    .join('');
+}
+
+function collectScoringRubricPayload() {
+  const bookItems = {};
+  const videoItems = {};
+  document.querySelectorAll('#scoring-form .rubric-item-input').forEach((inp) => {
+    if (inp.value === '') return;
+    const part = inp.dataset.rubricPart;
+    const id = inp.dataset.rubricId;
+    if (part === 'book') bookItems[id] = Number(inp.value);
+    else if (part === 'video') videoItems[id] = Number(inp.value);
+  });
+  return {
+    bookItems,
+    videoItems,
+    bookScore: $('score-book-total')?.value ?? '',
+    videoScore: $('score-video-total')?.value ?? '',
+  };
+}
+
+function syncRubricTotalsToInputs(source = 'items') {
+  const payload = collectScoringRubricPayload();
+  const calc = computeRubricTotals(payload);
+
+  if (source === 'items') {
+    if (calc.usedBookItems && $('score-book-total')) $('score-book-total').value = calc.bookTotal;
+    if (calc.usedVideoItems && $('score-video-total')) $('score-video-total').value = calc.videoTotal;
+  }
+
+  if ($('rubric-book-badge')) {
+    $('rubric-book-badge').textContent = `${calc.bookTotal ?? 0} / 100`;
+  }
+  if ($('rubric-video-badge')) {
+    $('rubric-video-badge').textContent = `${calc.videoTotal ?? 0} / 100`;
+  }
+
+  if ((source === 'items' || source === 'category') && calc.combinedScore !== null) {
+    $('score-input-value').value = calc.combinedScore;
+  }
+  updateScoringLivePreview();
+  return calc;
+}
+
 function scheduleScoringDraftSave() {
   if (!state.activeScoringDraftKey) return;
   markUnsavedChanges(true);
@@ -1421,6 +1482,7 @@ function scheduleScoringDraftSave() {
     const saved = draftManager.saveDraft(state.activeScoringDraftKey, {
       score: $('score-input-value').value,
       comment: $('score-comment-input').value,
+      rubric: collectScoringRubricPayload(),
     });
     if (saved) {
       renderDraftStatusBanner(
@@ -1438,11 +1500,23 @@ function openScoringModal(project) {
   state.hasUnsavedChanges = false;
   renderDraftStatusBanner('scoring-draft-status', '');
 
-  $('scoring-modal-title').textContent = `ដាក់ពិន្ទុគម្រោង ${project.code}`;
+  $('scoring-modal-title').textContent = `ដាក់ពិន្ទុគម្រោង ${project.code} (${project.round || 'ជុំទី១'})`;
   $('score-proj-id').value = project.id;
 
   // Show -20 penalty alert if applicable
   $('score-penalty-alert').classList.toggle('hidden', project.evalStatus !== 'វាយតម្លៃដក២០ពិន្ទុ');
+
+  // Module & Round specific rubric guidance hint
+  const modKey = inferProjectModule(project.module, project.projectType);
+  const modHint = MODULE_RUBRIC_HINTS[modKey] || MODULE_RUBRIC_HINTS['ផលិតផល'];
+  const roundHint = ROUND_SCORING_GUIDANCE[project.round || 'ជុំទី១'] || '';
+  if ($('scoring-module-hint')) {
+    $('scoring-module-hint').innerHTML = `
+      <div><strong>${escapeHtml(modHint.title)}</strong> • <span class="badge ${getProjectModuleMeta(modKey).badgeClass}">${escapeHtml(modKey)}</span> <span class="badge badge-info">${escapeHtml(project.round || 'ជុំទី១')}</span></div>
+      <div style="margin-top:3px;">${escapeHtml(modHint.hint)}</div>
+      ${roundHint ? `<div class="small text-muted" style="margin-top:2px;">${escapeHtml(roundHint)}</div>` : ''}
+    `;
+  }
 
   $('scoring-project-summary').innerHTML = `
     <div class="detail-item"><div class="detail-label">កូដគម្រោង / មុខវិជ្ជា</div><div class="detail-value">${escapeHtml(project.code)} • ${escapeHtml(project.subjectKm)}</div></div>
@@ -1475,14 +1549,26 @@ function openScoringModal(project) {
     const s = Number(slotSelect.value);
     state.activeScoringDraftKey = `scoring_${project.id}_slot_${s}`;
     renderDraftStatusBanner('scoring-draft-status', '');
-    $('score-input-value').value = s === 1 ? (project.score1 ?? '') : (project.score2 ?? '');
-    $('score-comment-input').value = s === 1 ? (project.comment1 || '') : (project.comment2 || '');
+
+    const savedRubric = s === 1 ? project.rubric1 : project.rubric2;
+    let scoreVal = s === 1 ? (project.score1 ?? '') : (project.score2 ?? '');
+    let commentVal = s === 1 ? (project.comment1 || '') : (project.comment2 || '');
+    let bookScoreVal = savedRubric?.bookTotal ?? '';
+    let videoScoreVal = savedRubric?.videoTotal ?? '';
+    let bookItems = savedRubric?.bookItems || {};
+    let videoItems = savedRubric?.videoItems || {};
 
     if (!skipDraft) {
       const existingDraft = draftManager.loadDraft(state.activeScoringDraftKey);
       if (existingDraft?.data) {
-        if (existingDraft.data.score !== undefined) $('score-input-value').value = existingDraft.data.score;
-        if (existingDraft.data.comment !== undefined) $('score-comment-input').value = existingDraft.data.comment;
+        if (existingDraft.data.score !== undefined) scoreVal = existingDraft.data.score;
+        if (existingDraft.data.comment !== undefined) commentVal = existingDraft.data.comment;
+        if (existingDraft.data.rubric) {
+          bookScoreVal = existingDraft.data.rubric.bookScore ?? bookScoreVal;
+          videoScoreVal = existingDraft.data.rubric.videoScore ?? videoScoreVal;
+          bookItems = existingDraft.data.rubric.bookItems || bookItems;
+          videoItems = existingDraft.data.rubric.videoItems || videoItems;
+        }
         markUnsavedChanges(true);
         renderDraftStatusBanner(
           'scoring-draft-status',
@@ -1498,7 +1584,13 @@ function openScoringModal(project) {
       }
     }
 
-    updateScoringLivePreview();
+    $('score-input-value').value = scoreVal;
+    $('score-comment-input').value = commentVal;
+    if ($('score-book-total')) $('score-book-total').value = bookScoreVal;
+    if ($('score-video-total')) $('score-video-total').value = videoScoreVal;
+    renderRubricItems('rubric-book-list', BOOK_REPORT_RUBRIC, bookItems, 'book');
+    renderRubricItems('rubric-video-list', VIDEO_PRESENTATION_RUBRIC, videoItems, 'video');
+    syncRubricTotalsToInputs('init');
   };
 
   slotSelect.onchange = () => syncSlotInputs(false);
@@ -2119,6 +2211,20 @@ function bindEvents() {
     updateScoringLivePreview();
     scheduleScoringDraftSave();
   });
+  $('score-book-total')?.addEventListener('input', () => {
+    syncRubricTotalsToInputs('category');
+    scheduleScoringDraftSave();
+  });
+  $('score-video-total')?.addEventListener('input', () => {
+    syncRubricTotalsToInputs('category');
+    scheduleScoringDraftSave();
+  });
+  $('scoring-form')?.addEventListener('input', (e) => {
+    if (e.target.classList.contains('rubric-item-input')) {
+      syncRubricTotalsToInputs('items');
+      scheduleScoringDraftSave();
+    }
+  });
   $('score-comment-input').addEventListener('input', scheduleScoringDraftSave);
 
   $('scoring-form').addEventListener('submit', async (e) => {
@@ -2131,6 +2237,7 @@ function bindEvents() {
           slot: Number($('score-slot-select').value),
           score: $('score-input-value').value,
           comment: $('score-comment-input').value,
+          rubric: collectScoringRubricPayload(),
         },
         state.user
       );
