@@ -3,7 +3,7 @@
  * Duplicate Student Detector, Completeness Checker & Eval Status Helpers
  */
 
-import { dbAdapter, generateId } from './firebase-config.js';
+import { dbAdapter, draftManager, generateId } from './firebase-config.js';
 import { getSubjectCode, getSubjectEn, normalizeText } from './constants.js';
 import {
   canAddProject,
@@ -261,7 +261,11 @@ export async function saveProject(projectInput, user, settings) {
   const { isComplete } = evaluateCompleteness(record);
   record.isComplete = isComplete;
 
-  return dbAdapter.saveDoc('projects', record);
+  const saved = await dbAdapter.saveDoc('projects', record);
+  // Layer 1: Clear local draft once confirmed saved
+  draftManager.clearDraft(existing ? `project_${existing.id}` : 'project_new');
+  draftManager.clearDraft(`project_${saved.id}`);
+  return saved;
 }
 
 /**

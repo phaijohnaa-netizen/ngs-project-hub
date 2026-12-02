@@ -80,6 +80,7 @@
         </div>
       </div>
       <div class="topbar-right">
+        <span id="cloud-sync-status" class="badge badge-sync-ok" title="ស្ថានភាពរក្សាទុកទិន្នន័យ">✅ រួចរាល់</span>
         <span id="storage-mode-pill" class="badge badge-gold">Local Demo Mode</span>
         <button id="refresh-data-btn" class="btn btn-topbar btn-sm" title="ទាញទិន្នន័យឡើងវិញ">
           ↻ ធ្វើបច្ចុប្បន្នភាព
@@ -341,11 +342,33 @@
               <div class="setting-status-preview" id="setting-status-preview"></div>
 
               <div class="form-actions" id="settings-actions">
-                <button type="submit" class="btn btn-primary">រក្សាទុកការកំណត់</button>
+                <button type="submit" class="btn btn-primary">💾 រក្សាទុកទិន្នន័យ (Save)</button>
                 <button type="button" id="migrate-cloud-btn" class="btn btn-gold hidden">☁️ បញ្ជូនទិន្នន័យ Local ឡើង Firebase (Migrate Local Data to Cloud)</button>
                 <button type="button" id="reset-demo-btn" class="btn btn-outline hidden">កំណត់ទិន្នន័យ Demo ឡើងវិញ</button>
               </div>
             </form>
+          </div>
+
+          <!-- Layer 3: Full System Backup & Restore (JSON) -->
+          <div id="backup-restore-card" class="card settings-card hidden">
+            <h3 class="kh-heading section-title">🛡️ ប្រព័ន្ធបម្រុងទុក និងស្តារទិន្នន័យដើម (Full Backup &amp; Restore)</h3>
+            <p class="text-muted">ទាញយកឯកសារ <code>.json</code> បម្រុងទុកពេញលេញ (<code>ngs_projects</code>, <code>ngs_users</code>, <code>ngs_evaluations</code>, <code>ngs_support</code>, <code>ngs_settings</code>) ដើម្បីការពារការបាត់បង់ទិន្នន័យ ១០០%។</p>
+
+            <div class="form-actions" style="margin-top:14px;">
+              <button type="button" id="full-backup-json-btn" class="btn btn-gold">🛡️ ទាញយកឯកសារបម្រុងទុកដើមទាំងអស់ (Full Backup JSON)</button>
+              <div id="restore-json-section" class="hidden" style="display:inline-flex;gap:8px;align-items:center;">
+                <input type="file" id="restore-backup-file" accept=".json,application/json" class="hidden" />
+                <button type="button" id="trigger-restore-json-btn" class="btn btn-outline">♻️ ស្តារទិន្នន័យពីឯកសារ Backup (Restore JSON)</button>
+              </div>
+            </div>
+
+            <div id="restore-preview-box" class="restore-preview-box hidden">
+              <div id="restore-preview-details"></div>
+              <div class="form-actions" style="margin-top:10px;">
+                <button type="button" id="confirm-restore-json-btn" class="btn btn-primary btn-sm">♻️ បញ្ជាក់ការស្តារទិន្នន័យ (Confirm Restore)</button>
+                <button type="button" id="cancel-restore-json-btn" class="btn btn-outline btn-sm">បោះបង់</button>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -823,12 +846,15 @@
         </div>
         <div id="students-container" class="students-container"></div>
 
+        <!-- Local Draft Auto-Save Status -->
+        <div id="project-draft-status" class="draft-status-bar hidden"></div>
+
         <!-- Completeness Live Indicator -->
         <div id="proj-completeness-preview" class="completeness-bar"></div>
 
         <div class="modal-footer">
           <button type="button" class="btn btn-outline modal-close" data-close="project-modal">បោះបង់</button>
-          <button type="submit" id="save-project-btn" class="btn btn-primary">រក្សាទុកគម្រោង</button>
+          <button type="submit" id="save-project-btn" class="btn btn-primary">💾 រក្សាទុកទិន្នន័យ (Save)</button>
         </div>
       </form>
     </div>
@@ -876,11 +902,12 @@
           <textarea id="score-comment-input" class="input-control" rows="3" placeholder="សរសេរមតិយោបល់ឬចំណុចកែលម្អសម្រាប់ក្រុមសិស្ស..."></textarea>
         </div>
 
+        <div id="scoring-draft-status" class="draft-status-bar hidden"></div>
         <div id="score-live-preview" class="completeness-bar badge-info"></div>
 
         <div class="modal-footer">
           <button type="button" class="btn btn-outline modal-close" data-close="scoring-modal">បោះបង់</button>
-          <button type="submit" class="btn btn-primary">រក្សាទុកពិន្ទុ (Save Score)</button>
+          <button type="submit" class="btn btn-primary">💾 រក្សាទុកទិន្នន័យ (Save)</button>
         </div>
       </form>
     </div>
@@ -977,7 +1004,7 @@
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline modal-close" data-close="user-modal">បោះបង់</button>
-          <button type="submit" class="btn btn-primary">រក្សាទុកគណនី</button>
+          <button type="submit" class="btn btn-primary">💾 រក្សាទុកទិន្នន័យ (Save)</button>
         </div>
       </form>
     </div>

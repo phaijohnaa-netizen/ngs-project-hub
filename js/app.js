@@ -16,9 +16,13 @@ import {
 } from './constants.js';
 import {
   dbAdapter,
+  draftManager,
+  exportFullBackupJson,
   isUsingDemoMode,
   migrateLocalDataToFirebase,
+  parseBackupJson,
   resetDemoStorage,
+  restoreFullBackupJson,
   setOfflineModeForced,
 } from './firebase-config.js';
 import {
@@ -115,6 +119,14 @@ const state = {
   selectedEvaluatorIds: new Set(),
   selectedSupportIds: new Set(),
   importPreview: null,
+  // 3-Layer Zero Data-Loss & Backup state
+  hasUnsavedChanges: false,
+  pendingRestoreBackup: null,
+  activeProjectDraftKey: null,
+  activeProjectOriginal: null,
+  activeScoringDraftKey: null,
+  projectDraftTimer: null,
+  scoringDraftTimer: null,
 };
 
 const VIEW_TITLES = {
@@ -148,12 +160,87 @@ function showToast(message, type = 'info') {
   setTimeout(() => el.remove(), 3800);
 }
 
+function formatSyncTime(dateInput = new Date()) {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function setCloudSyncStatus(mode = 'saved', customText = '') {
+  const el = $('cloud-sync-status');
+  if (!el) return;
+  const online = typeof navigator === 'undefined' ? true : navigator.onLine;
+  const demo = isUsingDemoMode();
+  const stamp = formatSyncTime();
+
+  el.classList.remove('badge-sync-ok', 'badge-sync-saving', 'badge-sync-warn', 'badge-sync-offline');
+
+  if (!online || mode === 'offline') {
+    el.classList.add('badge-sync-offline');
+    el.textContent = customText || '📡 គ្មានអ៊ីនធឺណិត (Offline Queue)';
+    return;
+  }
+  if (mode === 'saving') {
+    el.classList.add('badge-sync-saving');
+    el.textContent = customText || '⏳ កំពុងរក្សាទុក...';
+    return;
+  }
+  if (mode === 'unsaved') {
+    el.classList.add('badge-sync-warn');
+    el.textContent = customText || '🟠 មានការកែប្រែមិនទាន់រក្សាទុក';
+    return;
+  }
+  if (mode === 'error') {
+    el.classList.add('badge-sync-offline');
+    el.textContent = customText || '❌ រក្សាទុកបរាជ័យ';
+    return;
+  }
+  el.classList.add('badge-sync-ok');
+  el.textContent =
+    customText ||
+    (demo
+      ? `✅ បានរក្សាទុកក្នុង Local រួចរាល់ (${stamp})`
+      : `✅ បានរក្សាទុកលើ Cloud រួចរាល់ (${stamp})`);
+}
+
+function markUnsavedChanges(dirty) {
+  state.hasUnsavedChanges = Boolean(dirty);
+  if (dirty) {
+    setCloudSyncStatus('unsaved');
+  }
+}
+
+function renderDraftStatusBanner(elId, message, styleClass = 'draft-saved', onDiscard = null) {
+  const el = $(elId);
+  if (!el) return;
+  if (!message) {
+    el.classList.add('hidden');
+    el.innerHTML = '';
+    return;
+  }
+  el.className = `draft-status-bar ${styleClass}`;
+  el.innerHTML = `<span>${escapeHtml(message)}</span>${
+    onDiscard ? '<button type="button" class="btn btn-outline btn-sm discard-draft-btn">លុបព្រាង (Discard)</button>' : ''
+  }`;
+  if (onDiscard) {
+    el.querySelector('.discard-draft-btn')?.addEventListener('click', onDiscard);
+  }
+}
+
 function openModal(id) {
   $(id)?.classList.remove('hidden');
 }
 
 function closeModal(id) {
   $(id)?.classList.add('hidden');
+  if (id === 'project-modal' || id === 'scoring-modal') {
+    clearTimeout(state.projectDraftTimer);
+    clearTimeout(state.scoringDraftTimer);
+    state.hasUnsavedChanges = false;
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      setCloudSyncStatus('saved', isUsingDemoMode() ? '✅ Local Offline រួចរាល់' : '✅ បានរក្សាទុកលើ Cloud រួចរាល់');
+    }
+  }
 }
 
 function formatDateTime(iso) {
@@ -213,6 +300,10 @@ function updateModeBadges() {
   $('storage-mode-pill').textContent = demo ? 'Local Offline Mode' : 'Firebase Live';
   $('reset-demo-btn')?.classList.toggle('hidden', !demo || !canManageSystem(state.user));
   $('migrate-cloud-btn')?.classList.toggle('hidden', !canMigrateToCloud(state.user));
+  setCloudSyncStatus(
+    typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'saved',
+    demo ? '✅ Local Offline រួចរាល់' : '✅ បានរក្សាទុកលើ Cloud រួចរាល់'
+  );
 }
 
 async function enterApp(user) {
@@ -617,8 +708,75 @@ function refreshAutoCode() {
   $('proj-code').value = generateProjectCode(subjectKm, mentorNameEn, state.allProjects, projId);
 }
 
-function openProjectModal(project = null) {
+function collectProjectFormDraft() {
+  return {
+    campus: $('proj-campus').value,
+    round: $('proj-round').value,
+    evalStatus: $('proj-eval-status').value,
+    code: $('proj-code').value,
+    subjectKm: $('proj-subject-km').value,
+    subjectEn: $('proj-subject-en').value,
+    mentorId: $('proj-mentor-select')?.value || '',
+    mentorNameKm: $('proj-mentor-km').value,
+    mentorNameEn: $('proj-mentor-en').value,
+    mentorGender: $('proj-mentor-gender').value,
+    mentorPhone: $('proj-mentor-phone').value,
+    topicKm: $('proj-topic-km').value,
+    topicEn: $('proj-topic-en').value,
+    projectType: $('proj-type').value,
+    reportLink: $('proj-report-link').value,
+    shortList: $('proj-shortlist').value,
+    students: collectStudentsFromForm(),
+  };
+}
+
+function applyProjectFormValues(source) {
+  if (!source) return;
+  if (source.campus) $('proj-campus').value = source.campus;
+  if (source.round) $('proj-round').value = source.round;
+  if (source.subjectKm !== undefined) $('proj-subject-km').value = source.subjectKm;
+  $('proj-subject-en').value = source.subjectEn || getSubjectEn($('proj-subject-km').value);
+  if (source.projectType !== undefined) $('proj-type').value = source.projectType;
+  if (source.shortList) $('proj-shortlist').value = source.shortList;
+  if (source.evalStatus) $('proj-eval-status').value = source.evalStatus;
+  if (source.mentorId && $('proj-mentor-select')) $('proj-mentor-select').value = source.mentorId;
+  if (source.mentorNameKm !== undefined) $('proj-mentor-km').value = source.mentorNameKm;
+  if (source.mentorNameEn !== undefined) $('proj-mentor-en').value = source.mentorNameEn;
+  if (source.mentorGender) $('proj-mentor-gender').value = source.mentorGender;
+  if (source.mentorPhone !== undefined) $('proj-mentor-phone').value = source.mentorPhone;
+  if (source.topicKm !== undefined) $('proj-topic-km').value = source.topicKm;
+  if (source.topicEn !== undefined) $('proj-topic-en').value = source.topicEn;
+  if (source.reportLink !== undefined) $('proj-report-link').value = source.reportLink;
+  if (source.code) $('proj-code').value = source.code;
+  const students = source.students?.length ? source.students : [{}];
+  $('students-container').innerHTML = students.map((st, idx) => createStudentRowHtml(st, idx)).join('');
+  refreshStudentRowLabelsAndPreview();
+}
+
+function scheduleProjectDraftSave() {
+  if (!state.activeProjectDraftKey) return;
+  markUnsavedChanges(true);
+  clearTimeout(state.projectDraftTimer);
+  state.projectDraftTimer = setTimeout(() => {
+    const saved = draftManager.saveDraft(state.activeProjectDraftKey, collectProjectFormDraft());
+    if (saved) {
+      renderDraftStatusBanner(
+        'project-draft-status',
+        `💾 បានរក្សាទុកព្រាងស្វ័យប្រវត្តិក្នុងម៉ាស៊ីន (Auto-Draft ${formatSyncTime(saved.updatedAt)})`,
+        'draft-saved'
+      );
+    }
+  }, 1000);
+}
+
+function openProjectModal(project = null, skipDraftCheck = false) {
   const isEdit = Boolean(project);
+  state.activeProjectOriginal = project;
+  state.activeProjectDraftKey = isEdit ? `project_${project.id}` : 'project_new';
+  clearTimeout(state.projectDraftTimer);
+  state.hasUnsavedChanges = false;
+  renderDraftStatusBanner('project-draft-status', '');
+
   $('project-modal-title').textContent = isEdit ? `កែប្រែគម្រោង (${project.code})` : 'ចុះឈ្មោះគម្រោងថ្មី';
   $('project-form').reset();
   $('proj-id').value = project?.id || '';
@@ -673,6 +831,26 @@ function openProjectModal(project = null) {
   const students = project?.students?.length ? project.students : [{}];
   $('students-container').innerHTML = students.map((st, idx) => createStudentRowHtml(st, idx)).join('');
   refreshStudentRowLabelsAndPreview();
+
+  // Layer 1: Automatic Draft Recovery if browser closed unexpectedly
+  if (!skipDraftCheck) {
+    const existingDraft = draftManager.loadDraft(state.activeProjectDraftKey);
+    if (existingDraft?.data) {
+      applyProjectFormValues(existingDraft.data);
+      markUnsavedChanges(true);
+      renderDraftStatusBanner(
+        'project-draft-status',
+        `♻️ បានស្តារទិន្នន័យព្រាង (Draft) ស្វ័យប្រវត្តិពីម៉ោង ${formatSyncTime(existingDraft.updatedAt)} — សូមចុច "រក្សាទុកទិន្នន័យ (Save)" ដើម្បីរក្សាទុកលើ Cloud`,
+        'draft-recovered',
+        () => {
+          draftManager.clearDraft(state.activeProjectDraftKey);
+          openProjectModal(state.activeProjectOriginal, true);
+          showToast('បានលុបទិន្នន័យព្រាងរួចរាល់!', 'info');
+        }
+      );
+    }
+  }
+
   openModal('project-modal');
 }
 
@@ -809,6 +987,7 @@ function openUserModal(user = null) {
 // ==================== VIEW 3: SETTINGS & LOCK ====================
 function renderSettingsView() {
   const editable = canEditSettings(state.user);
+  const isSysAdmin = canManageSystem(state.user);
   const s = state.settings || { isOpen: true, deadline: '' };
 
   $('setting-is-open').checked = Boolean(s.isOpen);
@@ -817,7 +996,11 @@ function renderSettingsView() {
   $('setting-deadline').disabled = !editable;
   $('settings-actions').classList.toggle('hidden', !editable);
   $('migrate-cloud-btn')?.classList.toggle('hidden', !canMigrateToCloud(state.user));
-  $('reset-demo-btn')?.classList.toggle('hidden', !isUsingDemoMode() || !canManageSystem(state.user));
+  $('reset-demo-btn')?.classList.toggle('hidden', !isUsingDemoMode() || !isSysAdmin);
+
+  // Layer 3: Backup (system_admin & project_lead) and Restore (system_admin only)
+  $('backup-restore-card')?.classList.toggle('hidden', !editable);
+  $('restore-json-section')?.classList.toggle('hidden', !isSysAdmin);
 
   updateSettingsStatusPreview();
 }
@@ -1183,8 +1366,31 @@ function updateScoringLivePreview() {
   box.textContent = `ការគណនាស្វ័យប្រវត្តិ៖ មធ្យមភាគ ${calc.rawAverage}${penaltyText} = ពិន្ទុចុងក្រោយ ${calc.finalScore} → លទ្ធផល៖ ${calc.result}`;
 }
 
+function scheduleScoringDraftSave() {
+  if (!state.activeScoringDraftKey) return;
+  markUnsavedChanges(true);
+  clearTimeout(state.scoringDraftTimer);
+  state.scoringDraftTimer = setTimeout(() => {
+    const saved = draftManager.saveDraft(state.activeScoringDraftKey, {
+      score: $('score-input-value').value,
+      comment: $('score-comment-input').value,
+    });
+    if (saved) {
+      renderDraftStatusBanner(
+        'scoring-draft-status',
+        `💾 បានរក្សាទុកព្រាងពិន្ទុស្វ័យប្រវត្តិ (Auto-Draft ${formatSyncTime(saved.updatedAt)})`,
+        'draft-saved'
+      );
+    }
+  }, 1000);
+}
+
 function openScoringModal(project) {
   activeScoringProject = project;
+  clearTimeout(state.scoringDraftTimer);
+  state.hasUnsavedChanges = false;
+  renderDraftStatusBanner('scoring-draft-status', '');
+
   $('scoring-modal-title').textContent = `ដាក់ពិន្ទុគម្រោង ${project.code}`;
   $('score-proj-id').value = project.id;
 
@@ -1218,15 +1424,38 @@ function openScoringModal(project) {
     slotSelect.value = project.score1 === null ? '1' : '2';
   }
 
-  const syncSlotInputs = () => {
+  const syncSlotInputs = (skipDraft = false) => {
     const s = Number(slotSelect.value);
+    state.activeScoringDraftKey = `scoring_${project.id}_slot_${s}`;
+    renderDraftStatusBanner('scoring-draft-status', '');
     $('score-input-value').value = s === 1 ? (project.score1 ?? '') : (project.score2 ?? '');
     $('score-comment-input').value = s === 1 ? (project.comment1 || '') : (project.comment2 || '');
+
+    if (!skipDraft) {
+      const existingDraft = draftManager.loadDraft(state.activeScoringDraftKey);
+      if (existingDraft?.data) {
+        if (existingDraft.data.score !== undefined) $('score-input-value').value = existingDraft.data.score;
+        if (existingDraft.data.comment !== undefined) $('score-comment-input').value = existingDraft.data.comment;
+        markUnsavedChanges(true);
+        renderDraftStatusBanner(
+          'scoring-draft-status',
+          `♻️ បានស្តារព្រាងពិន្ទុស្វ័យប្រវត្តិពីម៉ោង ${formatSyncTime(existingDraft.updatedAt)} — សូមចុច "រក្សាទុកទិន្នន័យ (Save)"`,
+          'draft-recovered',
+          () => {
+            draftManager.clearDraft(state.activeScoringDraftKey);
+            state.hasUnsavedChanges = false;
+            syncSlotInputs(true);
+            showToast('បានលុបព្រាងពិន្ទុរួចរាល់!', 'info');
+          }
+        );
+      }
+    }
+
     updateScoringLivePreview();
   };
 
-  slotSelect.onchange = syncSlotInputs;
-  syncSlotInputs();
+  slotSelect.onchange = () => syncSlotInputs(false);
+  syncSlotInputs(false);
   openModal('scoring-modal');
 }
 
@@ -1398,10 +1627,15 @@ function bindEvents() {
     }
   });
 
-  $('project-form').addEventListener('input', refreshStudentRowLabelsAndPreview);
+  $('project-form').addEventListener('input', () => {
+    refreshStudentRowLabelsAndPreview();
+    scheduleProjectDraftSave();
+  });
+  $('project-form').addEventListener('change', scheduleProjectDraftSave);
 
   $('project-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    setCloudSyncStatus('saving');
     try {
       const payload = {
         id: $('proj-id').value || null,
@@ -1425,10 +1659,16 @@ function bindEvents() {
       };
 
       const saved = await saveProject(payload, state.user, state.settings);
+      clearTimeout(state.projectDraftTimer);
+      if (state.activeProjectDraftKey) draftManager.clearDraft(state.activeProjectDraftKey);
+      draftManager.clearDraft('project_new');
+      state.hasUnsavedChanges = false;
       closeModal('project-modal');
       await loadAllData(false);
+      setCloudSyncStatus('saved');
       showToast(`បានរក្សាទុកគម្រោង ${saved.code} រួចរាល់!`, 'success');
     } catch (err) {
+      setCloudSyncStatus('error');
       if (err.code === 'DUPLICATE_STUDENTS') {
         showDuplicateModal(err.conflicts);
       } else {
@@ -1478,6 +1718,7 @@ function bindEvents() {
 
   $('user-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    setCloudSyncStatus('saving');
     try {
       const saved = await saveUser(
         {
@@ -1497,6 +1738,7 @@ function bindEvents() {
       );
       closeModal('user-modal');
       await loadAllData(false);
+      setCloudSyncStatus('saved');
       showToast(
         saved.authProvisioned
           ? 'បានរក្សាទុកគណនី និងបង្កើត Firebase Auth រួចរាល់!'
@@ -1504,6 +1746,7 @@ function bindEvents() {
         'success'
       );
     } catch (err) {
+      setCloudSyncStatus('error');
       showToast(err.message, 'danger');
     }
   });
@@ -1515,6 +1758,7 @@ function bindEvents() {
   $('settings-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!canEditSettings(state.user)) return;
+    setCloudSyncStatus('saving');
     try {
       await dbAdapter.saveSettings({
         isOpen: $('setting-is-open').checked,
@@ -1522,8 +1766,89 @@ function bindEvents() {
         updatedBy: state.user.nameKm || state.user.nameEn,
       });
       await loadAllData(false);
+      setCloudSyncStatus('saved');
       showToast('បានរក្សាទុកការកំណត់ការចុះឈ្មោះរួចរាល់!', 'success');
     } catch (err) {
+      setCloudSyncStatus('error');
+      showToast(err.message, 'danger');
+    }
+  });
+
+  // Layer 3: Full System Backup & Restore (JSON)
+  $('full-backup-json-btn')?.addEventListener('click', async () => {
+    if (!canEditSettings(state.user)) return;
+    try {
+      const res = await exportFullBackupJson(state.user);
+      showToast(
+        `បានទាញយក ${res.filename} (${res.counts.projects} គម្រោង, ${res.counts.users} គណនី, ${res.counts.evaluations} ការវាយតម្លៃ)`,
+        'success'
+      );
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  });
+
+  $('trigger-restore-json-btn')?.addEventListener('click', () => {
+    if (!canManageSystem(state.user)) return;
+    $('restore-backup-file')?.click();
+  });
+
+  $('restore-backup-file')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseBackupJson(text);
+      state.pendingRestoreBackup = parsed;
+      $('restore-preview-details').innerHTML = `
+        <div><strong>ឯកសារ៖</strong> ${escapeHtml(file.name)} ${parsed.exportedAt ? `(${escapeHtml(formatDateTime(parsed.exportedAt))})` : ''}</div>
+        <div style="margin-top:4px;">
+          នឹងស្តារ/បញ្ចូលទិន្នន័យ៖
+          <strong>${parsed.counts.projects}</strong> គម្រោង •
+          <strong>${parsed.counts.users}</strong> គណនី •
+          <strong>${parsed.counts.evaluations}</strong> ការវាយតម្លៃ •
+          <strong>${parsed.counts.support}</strong> គណៈកម្មការជួយគាំទ្រ
+          ${parsed.counts.hasSettings ? '• <strong>ការកំណត់ប្រព័ន្ធ</strong>' : ''}
+        </div>
+      `;
+      $('restore-preview-box').classList.remove('hidden');
+    } catch (err) {
+      state.pendingRestoreBackup = null;
+      $('restore-preview-box')?.classList.add('hidden');
+      showToast(err.message, 'danger');
+    } finally {
+      e.target.value = '';
+    }
+  });
+
+  $('cancel-restore-json-btn')?.addEventListener('click', () => {
+    state.pendingRestoreBackup = null;
+    $('restore-preview-box')?.classList.add('hidden');
+  });
+
+  $('confirm-restore-json-btn')?.addEventListener('click', async () => {
+    if (!canManageSystem(state.user) || !state.pendingRestoreBackup) return;
+    const c = state.pendingRestoreBackup.counts;
+    if (
+      !confirm(
+        `តើអ្នកពិតជាចង់ស្តារទិន្នន័យពី Backup (${c.projects} គម្រោង, ${c.users} គណនី, ${c.support} គាំទ្រ) មែនទេ?`
+      )
+    ) {
+      return;
+    }
+    setCloudSyncStatus('saving');
+    try {
+      const res = await restoreFullBackupJson(state.pendingRestoreBackup, state.user);
+      state.pendingRestoreBackup = null;
+      $('restore-preview-box')?.classList.add('hidden');
+      await loadAllData(true);
+      setCloudSyncStatus('saved');
+      showToast(
+        `ស្តារទិន្នន័យជោគជ័យ៖ ${res.projectsRestored} គម្រោង, ${res.usersRestored} គណនី, ${res.supportRestored} គាំទ្រ!`,
+        'success'
+      );
+    } catch (err) {
+      setCloudSyncStatus('error');
       showToast(err.message, 'danger');
     }
   });
@@ -1733,10 +2058,15 @@ function bindEvents() {
     if (proj) openScoringModal(proj);
   });
 
-  $('score-input-value').addEventListener('input', updateScoringLivePreview);
+  $('score-input-value').addEventListener('input', () => {
+    updateScoringLivePreview();
+    scheduleScoringDraftSave();
+  });
+  $('score-comment-input').addEventListener('input', scheduleScoringDraftSave);
 
   $('scoring-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    setCloudSyncStatus('saving');
     try {
       const saved = await submitProjectScore(
         {
@@ -1747,15 +2077,36 @@ function bindEvents() {
         },
         state.user
       );
+      clearTimeout(state.scoringDraftTimer);
+      if (state.activeScoringDraftKey) draftManager.clearDraft(state.activeScoringDraftKey);
+      state.hasUnsavedChanges = false;
       closeModal('scoring-modal');
       await loadAllData(false);
+      setCloudSyncStatus('saved');
       showToast(
         `បានរក្សាទុកពិន្ទុគម្រោង ${saved.code} (ពិន្ទុចុងក្រោយ៖ ${saved.finalScore} • ${saved.result})`,
         'success'
       );
     } catch (err) {
+      setCloudSyncStatus('error');
       showToast(err.message, 'danger');
     }
+  });
+
+  // Layer 2: Unsaved changes browser warning & online/offline status listener
+  window.onbeforeunload = (e) => {
+    if (!state.hasUnsavedChanges) return undefined;
+    e.preventDefault();
+    e.returnValue = '';
+    return '';
+  };
+  window.addEventListener('offline', () => {
+    setCloudSyncStatus('offline');
+    showToast('គ្មានអ៊ីនធឺណិត — ការកែប្រែនឹងត្រូវរក្សាទុកក្នុង Offline Queue ដោយស្វ័យប្រវត្តិ', 'warning');
+  });
+  window.addEventListener('online', () => {
+    setCloudSyncStatus(state.hasUnsavedChanges ? 'unsaved' : 'saved');
+    showToast('អ៊ីនធឺណិតបានភ្ជាប់ឡើងវិញ — ប្រព័ន្ធកំពុងធ្វើសមកាលកម្មជាមួយ Cloud!', 'success');
   });
 
   // ==================== STEP 3: OFFICIAL REPORTS & EXCEL EXPORT ====================

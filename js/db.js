@@ -475,10 +475,38 @@ async function initFirebaseIfConfigured() {
 
   const existing = appMod.getApps().find((a) => a.name === '[DEFAULT]');
   const app = existing || appMod.initializeApp(firebaseConfig);
-  const db = fsMod.getFirestore(app);
+
+  // Layer 1: Enable Firestore persistent local cache (IndexedDB offline queue + multi-tab sync)
+  let db;
+  let offlinePersistenceEnabled = false;
+  try {
+    if (typeof fsMod.initializeFirestore === 'function' && typeof fsMod.persistentLocalCache === 'function') {
+      const tabManager =
+        typeof fsMod.persistentMultipleTabManager === 'function'
+          ? fsMod.persistentMultipleTabManager()
+          : undefined;
+      db = fsMod.initializeFirestore(app, {
+        localCache: fsMod.persistentLocalCache(tabManager ? { tabManager } : {}),
+      });
+      offlinePersistenceEnabled = true;
+    } else {
+      db = fsMod.getFirestore(app);
+    }
+  } catch {
+    db = fsMod.getFirestore(app);
+    if (typeof fsMod.enableIndexedDbPersistence === 'function') {
+      try {
+        await fsMod.enableIndexedDbPersistence(db);
+        offlinePersistenceEnabled = true;
+      } catch {
+        // Persistence already active in another tab or unsupported browser
+      }
+    }
+  }
+
   const auth = authMod.getAuth(app);
 
-  firestoreCtx = { app, db, auth, appMod, fsMod, authMod };
+  firestoreCtx = { app, db, auth, appMod, fsMod, authMod, offlinePersistenceEnabled };
   return firestoreCtx;
 }
 
@@ -827,3 +855,254 @@ export const dbAdapter = {
     return { users, projects, settings, support };
   },
 };
+
+// ==================== LAYER 1: LOCAL DRAFT AUTO-SAVE MANAGER ====================
+const DRAFT_PREFIX = 'ngs_hub_draft_v1_';
+
+export const draftManager = {
+  saveDraft(key, data) {
+    if (!key) return null;
+    const envelope = {
+      key,
+      data,
+      updatedAt: new Date().toISOString(),
+    };
+    try {
+      localStorage.setItem(`${DRAFT_PREFIX}${key}`, JSON.stringify(envelope));
+    } catch {
+      // ignore storage quota errors
+    }
+    return envelope;
+  },
+
+  loadDraft(key) {
+    if (!key) return null;
+    try {
+      const raw = localStorage.getItem(`${DRAFT_PREFIX}${key}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  },
+
+  clearDraft(key) {
+    if (!key) return;
+    try {
+      localStorage.removeItem(`${DRAFT_PREFIX}${key}`);
+    } catch {
+      // ignore
+    }
+  },
+
+  hasDraft(key) {
+    return this.loadDraft(key) !== null;
+  },
+};
+
+// ==================== LAYER 3: FULL SYSTEM BACKUP & RESTORE (JSON) ====================
+export async function buildFullBackupSnapshot(actor) {
+  if (!actor || (actor.role !== 'system_admin' && actor.role !== 'project_lead')) {
+    throw new Error('មានតែអ្នកគ្រប់គ្រងប្រព័ន្ធ (system_admin) ឬប្រធានគម្រោង (project_lead) ប៉ុណ្ណោះដែលអាចទាញយក Backup បាន។');
+  }
+
+  const [projects, users, support, settings] = await Promise.all([
+    dbAdapter.getCollection('projects', false),
+    dbAdapter.getCollection('users', false),
+    dbAdapter.getCollection('support', false),
+    dbAdapter.getSettings(false),
+  ]);
+
+  // Dedicated evaluation snapshot extracted from assigned/scored projects
+  const evaluations = projects
+    .filter(
+      (p) =>
+        p.evaluator1Id ||
+        p.evaluator2Id ||
+        p.score1 !== null && p.score1 !== undefined ||
+        p.score2 !== null && p.score2 !== undefined
+    )
+    .map((p) => ({
+      projectId: p.id,
+      code: p.code || '',
+      round: p.round || 'ជុំទី១',
+      evalStatus: p.evalStatus || '',
+      evaluator1Id: p.evaluator1Id || '',
+      evaluator1Name: p.evaluator1Name || '',
+      evaluator2Id: p.evaluator2Id || '',
+      evaluator2Name: p.evaluator2Name || '',
+      score1: p.score1 ?? null,
+      comment1: p.comment1 || '',
+      score2: p.score2 ?? null,
+      comment2: p.comment2 || '',
+      rawAverage: p.rawAverage ?? null,
+      penalty: p.penalty ?? 0,
+      finalScore: p.finalScore ?? null,
+      result: p.result || '',
+      rank: p.rank ?? null,
+    }));
+
+  const safeUsers = users.map((u) => {
+    const copy = { ...u };
+    if (!isUsingDemoMode()) delete copy.passcode;
+    return copy;
+  });
+
+  return {
+    schemaVersion: '1.0',
+    app: 'NGS Project Hub',
+    exportedAt: new Date().toISOString(),
+    exportedBy: actor.nameKm || actor.nameEn || actor.email || 'admin',
+    storageMode: isUsingDemoMode() ? 'local_offline' : 'firebase_cloud',
+    collections: {
+      ngs_projects: projects,
+      ngs_users: safeUsers,
+      ngs_evaluations: evaluations,
+      ngs_support: support,
+      ngs_settings: settings,
+    },
+  };
+}
+
+export async function exportFullBackupJson(actor) {
+  const snapshot = await buildFullBackupSnapshot(actor);
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const filename = `NGS_Project_Hub_Backup_${stamp}.json`;
+
+  const jsonText = JSON.stringify(snapshot, null, 2);
+  if (typeof document !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
+    const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  return {
+    filename,
+    snapshot,
+    counts: {
+      projects: snapshot.collections.ngs_projects.length,
+      users: snapshot.collections.ngs_users.length,
+      evaluations: snapshot.collections.ngs_evaluations.length,
+      support: snapshot.collections.ngs_support.length,
+    },
+  };
+}
+
+export function parseBackupJson(jsonInput) {
+  let raw;
+  try {
+    raw = typeof jsonInput === 'string' ? JSON.parse(jsonInput) : jsonInput;
+  } catch {
+    throw new Error('ឯកសារ JSON មិនត្រឹមត្រូវទេ (Invalid JSON format)។');
+  }
+
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('ទម្រង់ឯកសារ Backup មិនត្រឹមត្រូវទេ។');
+  }
+
+  const col = raw.collections && typeof raw.collections === 'object' ? raw.collections : raw;
+  const ngs_projects = Array.isArray(col.ngs_projects) ? col.ngs_projects : [];
+  const ngs_users = Array.isArray(col.ngs_users) ? col.ngs_users : [];
+  const ngs_evaluations = Array.isArray(col.ngs_evaluations) ? col.ngs_evaluations : [];
+  const ngs_support = Array.isArray(col.ngs_support) ? col.ngs_support : [];
+  const ngs_settings = col.ngs_settings && typeof col.ngs_settings === 'object' ? col.ngs_settings : null;
+
+  if (
+    ngs_projects.length === 0 &&
+    ngs_users.length === 0 &&
+    ngs_evaluations.length === 0 &&
+    ngs_support.length === 0 &&
+    !ngs_settings
+  ) {
+    throw new Error('មិនមានទិន្នន័យ NGS Project Hub នៅក្នុងឯកសារ Backup នេះទេ។');
+  }
+
+  return {
+    valid: true,
+    schemaVersion: raw.schemaVersion || '1.0',
+    exportedAt: raw.exportedAt || '',
+    exportedBy: raw.exportedBy || '',
+    collections: {
+      ngs_projects,
+      ngs_users,
+      ngs_evaluations,
+      ngs_support,
+      ngs_settings,
+    },
+    counts: {
+      projects: ngs_projects.length,
+      users: ngs_users.length,
+      evaluations: ngs_evaluations.length,
+      support: ngs_support.length,
+      hasSettings: Boolean(ngs_settings),
+    },
+  };
+}
+
+export async function restoreFullBackupJson(parsedBackup, actor) {
+  if (!actor || actor.role !== 'system_admin') {
+    throw new Error('មានតែអ្នកគ្រប់គ្រងប្រព័ន្ធ (system_admin) ប៉ុណ្ណោះដែលអាចស្តារទិន្នន័យពី Backup បាន។');
+  }
+
+  const parsed = parsedBackup?.valid ? parsedBackup : parseBackupJson(parsedBackup);
+  const { ngs_projects, ngs_users, ngs_evaluations, ngs_support, ngs_settings } = parsed.collections;
+
+  // Merge any standalone evaluation records back into matching projects by projectId
+  const evalByProjectId = new Map(
+    ngs_evaluations.filter((ev) => ev && ev.projectId).map((ev) => [ev.projectId, ev])
+  );
+  let evaluationsMerged = 0;
+  const mergedProjects = ngs_projects.map((p) => {
+    const ev = evalByProjectId.get(p.id);
+    if (!ev) return p;
+    evaluationsMerged++;
+    return {
+      ...p,
+      evaluator1Id: p.evaluator1Id || ev.evaluator1Id || '',
+      evaluator1Name: p.evaluator1Name || ev.evaluator1Name || '',
+      evaluator2Id: p.evaluator2Id || ev.evaluator2Id || '',
+      evaluator2Name: p.evaluator2Name || ev.evaluator2Name || '',
+      score1: p.score1 ?? ev.score1 ?? null,
+      comment1: p.comment1 || ev.comment1 || '',
+      score2: p.score2 ?? ev.score2 ?? null,
+      comment2: p.comment2 || ev.comment2 || '',
+      rawAverage: p.rawAverage ?? ev.rawAverage ?? null,
+      penalty: p.penalty ?? ev.penalty ?? 0,
+      finalScore: p.finalScore ?? ev.finalScore ?? null,
+      result: p.result || ev.result || '',
+      rank: p.rank ?? ev.rank ?? null,
+    };
+  });
+
+  if (mergedProjects.length > 0) {
+    await dbAdapter.saveCollectionBatch('projects', mergedProjects);
+  }
+  if (ngs_users.length > 0) {
+    await dbAdapter.saveCollectionBatch('users', ngs_users);
+  }
+  if (ngs_support.length > 0) {
+    await dbAdapter.saveCollectionBatch('support', ngs_support);
+  }
+  if (ngs_settings) {
+    await dbAdapter.saveSettings(ngs_settings);
+  }
+
+  clearMemoryCache();
+
+  return {
+    projectsRestored: mergedProjects.length,
+    usersRestored: ngs_users.length,
+    evaluationsMerged,
+    supportRestored: ngs_support.length,
+    settingsRestored: Boolean(ngs_settings),
+  };
+}

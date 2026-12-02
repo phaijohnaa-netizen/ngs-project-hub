@@ -55,14 +55,19 @@ export function isUsingDemoMode() {
 
 export const IS_DEMO_MODE = !hasRealFirebaseKey();
 
-// Re-export unified storage & cloud helpers from js/db.js so all existing imports stay clean
+// Re-export unified storage, draft auto-save & cloud backup helpers from js/db.js
 export {
   DEFAULT_DEMO_USERS,
   SYSTEM_OWNER_EMAIL,
+  buildFullBackupSnapshot,
   clearMemoryCache,
   createAuthUserWithSecondaryApp,
   dbAdapter,
+  draftManager,
+  exportFullBackupJson,
   generateId,
   migrateLocalDataToFirebase,
+  parseBackupJson,
   resetDemoStorage,
+  restoreFullBackupJson,
 } from './db.js';

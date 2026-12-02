@@ -3,7 +3,7 @@
  * Pass/Fail Threshold (>= 50), and Automatic Ranking
  */
 
-import { dbAdapter } from './firebase-config.js';
+import { dbAdapter, draftManager } from './firebase-config.js';
 import { canManageCommittee, canViewAllScoring, getUserEvaluatorSlot } from './auth.js';
 import { normalizeProjectRecord } from './projects.js';
 
@@ -163,5 +163,7 @@ export async function submitProjectScore({ projectId, slot, score, comment = '' 
   const sameRoundDocs = updatedAll.filter((p) => p.round === target.round);
 
   await dbAdapter.saveCollectionBatch('projects', sameRoundDocs);
+  // Layer 1: Clear local scoring draft once confirmed saved
+  draftManager.clearDraft(`scoring_${target.id}_slot_${targetSlot}`);
   return updatedAll.find((p) => p.id === target.id);
 }
