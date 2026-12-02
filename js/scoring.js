@@ -4,9 +4,9 @@
  */
 
 import { dbAdapter, draftManager } from './firebase-config.js';
-import { BOOK_REPORT_RUBRIC, VIDEO_PRESENTATION_RUBRIC } from './constants.js';
+import { BOOK_REPORT_RUBRIC, EVAL_READY, VIDEO_PRESENTATION_RUBRIC } from './constants.js';
 import { canManageCommittee, canViewAllScoring, getUserEvaluatorSlot } from './auth.js';
-import { normalizeProjectRecord } from './projects.js';
+import { applyEvaluationRules, normalizeProjectRecord } from './projects.js';
 
 /**
  * Parse and validate a score value (0..100 or null).
@@ -81,44 +81,15 @@ export function computeRubricTotals({ bookItems = {}, videoItems = {}, bookScore
 }
 
 /**
- * Compute rawAverage, penalty (-20 if evalStatus === "វាយតម្លៃដក២០ពិន្ទុ"),
- * finalScore (clamped >= 0), and result ("ជាប់" >= 50 / "ធ្លាក់" < 50).
+ * Compute rawAverage, finalScore (after penalty, clamped >= 0) and result.
+ * See applyEvaluationRules for how the evaluation status affects the result.
  */
 export function recalculateProjectScoreFields(rawProject) {
-  const p = normalizeProjectRecord(rawProject);
-  const s1 = p.score1 === null || p.score1 === undefined || p.score1 === '' ? null : Number(p.score1);
-  const s2 = p.score2 === null || p.score2 === undefined || p.score2 === '' ? null : Number(p.score2);
-  const penalty = p.evalStatus === 'វាយតម្លៃដក២០ពិន្ទុ' ? 20 : 0;
-
-  let rawAverage = null;
-  if (s1 !== null && s2 !== null) {
-    rawAverage = Number(((s1 + s2) / 2).toFixed(2));
-  } else if (s1 !== null) {
-    rawAverage = Number(s1.toFixed(2));
-  } else if (s2 !== null) {
-    rawAverage = Number(s2.toFixed(2));
-  }
-
-  let finalScore = null;
-  let result = '';
-  if (rawAverage !== null) {
-    finalScore = Number(Math.max(0, rawAverage - penalty).toFixed(2));
-    result = finalScore >= 50 ? 'ជាប់' : 'ធ្លាក់';
-  }
-
-  return {
-    ...p,
-    score1: s1,
-    score2: s2,
-    rawAverage,
-    penalty,
-    finalScore,
-    result,
-  };
+  return applyEvaluationRules(rawProject);
 }
 
 /**
- * Recalculate ranks (`ចំណាត់ថ្នាក់`) per round, sorted descending by finalScore.
+ * Recalculate ranks (`ចំណាត់ថ្នាក់`) per round among វាយតម្លៃបាន projects, sorted descending by finalScore.
  * Ties receive the same rank (standard competition ranking: 1, 2, 2, 4).
  */
 export function recalculateRanksByRound(projects = []) {
@@ -128,7 +99,7 @@ export function recalculateRanksByRound(projects = []) {
   const rankById = new Map();
   for (const round of rounds) {
     const scored = normalized
-      .filter((p) => (p.round || 'ជុំទី១') === round && p.finalScore !== null)
+      .filter((p) => (p.round || 'ជុំទី១') === round && p.evalStatus === EVAL_READY && p.finalScore !== null)
       .sort((a, b) => b.finalScore - a.finalScore);
 
     let prevScore = null;
@@ -165,7 +136,7 @@ export function getScoringProgress(project) {
 
 /**
  * Return projects visible in the Scoring Workspace for the logged-in user:
- * - Admin & Vice-Admin: all eligible/assigned projects (to monitor progress 0/2, 1/2, 2/2)
+ * - Admin & Vice-Admin: all projects (the view filters by evaluation status)
  * - Mentor/Evaluator: ONLY projects assigned to them as evaluator1Id or evaluator2Id
  *   (NEVER their own mentored projects)
  */
@@ -173,18 +144,14 @@ export function getScoringProjectsForUser(allProjects = [], user, round = '') {
   const ranked = recalculateRanksByRound(allProjects);
   const inRound = ranked.filter((p) => !round || p.round === round);
 
-  if (canViewAllScoring(user)) {
-    return inRound.filter(
-      (p) => p.evaluator1Id || p.evaluator2Id || p.evalStatus === 'វាយតម្លៃបាន' || p.evalStatus === 'វាយតម្លៃដក២០ពិន្ទុ'
-    );
-  }
+  if (canViewAllScoring(user)) return inRound;
 
   return inRound.filter((p) => getUserEvaluatorSlot(user, p) !== null);
 }
 
 /**
  * Submit score (0-100) and optional comment for Evaluator 1 or Evaluator 2,
- * then recalculate average, -20 penalty, Pass/Fail, and round rankings.
+ * then recalculate average, penalty, Pass/Fail, and round rankings.
  */
 export async function submitProjectScore({ projectId, slot, score, comment = '', rubric = null }, actor) {
   // Read the latest state of ONLY this project (never trust a stale list cache for a write)

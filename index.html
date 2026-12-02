@@ -265,9 +265,10 @@
               <select id="bulk-eval-status-select" class="input-control inline-select">
                 <option value="">-- ប្តូរការងារគម្រោង --</option>
                 <option value="វាយតម្លៃបាន">វាយតម្លៃបាន</option>
-                <option value="វាយតម្លៃដក២០ពិន្ទុ">វាយតម្លៃដក២០ពិន្ទុ</option>
                 <option value="រង់ចាំពិនិត្យ">រង់ចាំពិនិត្យ</option>
                 <option value="មិនអាចវាយតម្លៃបាន">មិនអាចវាយតម្លៃបាន</option>
+                <option value="penalty-20">ដក២០ពិន្ទុ (-20)</option>
+                <option value="penalty-0">លុបការដកពិន្ទុ</option>
               </select>
               <select id="bulk-round-select" class="input-control inline-select">
                 <option value="">-- ប្តូរជុំ (Round) --</option>
@@ -296,12 +297,13 @@
                     <th>ប្រភេទ</th>
                     <th>គ្រូដឹកនាំ</th>
                     <th>សិស្ស</th>
+                    <th>តំណភ្ជាប់ (Drive)</th>
                     <th>ការងារគម្រោង / ស្ថានភាព</th>
                     <th>សកម្មភាព</th>
                   </tr>
                 </thead>
                 <tbody id="projects-tbody">
-                  <tr><td colspan="10" class="empty-cell">កំពុងផ្ទុកទិន្នន័យ...</td></tr>
+                  <tr><td colspan="11" class="empty-cell">កំពុងផ្ទុកទិន្នន័យ...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -651,7 +653,7 @@
               <div class="stat-value stat-green" id="score-stat-pass">0</div>
             </div>
             <div class="stat-card stat-card-orange">
-              <div class="stat-label">ធ្លាក់ (&lt; 50)</div>
+              <div class="stat-label">ធ្លាក់</div>
               <div class="stat-value stat-orange" id="score-stat-fail">0</div>
             </div>
           </div>
@@ -659,6 +661,12 @@
           <div class="card toolbar-card">
             <div class="filters-row">
               <input type="text" id="scoring-search" class="input-control search-input" placeholder="ស្វែងរកតាម កូដ, ប្រធានបទ, មុខវិជ្ជា..." />
+              <select id="scoring-status" class="input-control">
+                <option value="វាយតម្លៃបាន" selected>វាយតម្លៃបាន</option>
+                <option value="រង់ចាំពិនិត្យ">រង់ចាំពិនិត្យ</option>
+                <option value="មិនអាចវាយតម្លៃបាន">មិនអាចវាយតម្លៃបាន</option>
+                <option value="">ស្ថានភាពទាំងអស់</option>
+              </select>
               <select id="scoring-round" class="input-control">
                 <option value="ជុំទី១">ជុំទី១</option>
                 <option value="ជុំទី២">ជុំទី២</option>
@@ -974,9 +982,27 @@
       <form id="scoring-form" class="modal-body">
         <input type="hidden" id="score-proj-id" />
 
-        <div id="score-penalty-alert" class="alert alert-danger hidden">
-          ⚠️ <strong>ការដកពិន្ទុ (-20 ពិន្ទុ)៖</strong> គម្រោងនេះមានស្ថានភាព <strong>វាយតម្លៃដក២០ពិន្ទុ</strong>។ ប្រព័ន្ធនឹងដក ២០ ពិន្ទុចេញពីមធ្យមភាគដោយស្វ័យប្រវត្តិ។
+        <div id="scoring-drive-bar" class="completeness-bar badge-info"></div>
+
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label for="score-eval-status">ការងារគម្រោង / ស្ថានភាព</label>
+            <select id="score-eval-status" class="input-control">
+              <option value="វាយតម្លៃបាន">វាយតម្លៃបាន</option>
+              <option value="រង់ចាំពិនិត្យ">រង់ចាំពិនិត្យ</option>
+              <option value="មិនអាចវាយតម្លៃបាន">មិនអាចវាយតម្លៃបាន</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="score-penalty-20-btn">ដកពិន្ទុរហ័ស</label>
+            <button type="button" id="score-penalty-20-btn" class="btn btn-outline" aria-pressed="false">ដក២០ពិន្ទុ</button>
+          </div>
+          <div class="form-group">
+            <label for="score-penalty-input">ពិន្ទុដក (កំណត់ដោយខ្លួនឯង)</label>
+            <input type="number" id="score-penalty-input" class="input-control" min="0" max="100" step="0.5" />
+          </div>
         </div>
+        <div id="score-penalty-alert" class="alert alert-danger hidden"></div>
 
         <div id="scoring-project-summary" class="detail-grid"></div>
 
@@ -1040,6 +1066,27 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-outline modal-close" data-close="scoring-modal">បោះបង់</button>
           <button type="submit" class="btn btn-primary">💾 រក្សាទុកទិន្នន័យ (Save)</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: DRIVE LINK ==================== -->
+  <div id="drive-link-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog modal-md">
+      <div class="modal-header">
+        <h3 id="drive-link-modal-title" class="kh-heading">តំណភ្ជាប់ Drive</h3>
+        <button type="button" class="icon-btn modal-close" data-close="drive-link-modal">&times;</button>
+      </div>
+      <form id="drive-link-form" class="modal-body">
+        <input type="hidden" id="drive-link-proj-id" />
+        <div class="form-group">
+          <label for="drive-link-input">តំណភ្ជាប់ Google Drive (ទុកទទេដើម្បីលុប)</label>
+          <input type="text" inputmode="url" id="drive-link-input" class="input-control" placeholder="https://drive.google.com/..." />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline modal-close" data-close="drive-link-modal">បោះបង់</button>
+          <button type="submit" class="btn btn-primary">💾 រក្សាទុក</button>
         </div>
       </form>
     </div>

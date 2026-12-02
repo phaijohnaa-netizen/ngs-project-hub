@@ -211,20 +211,38 @@ export const ROUND_SCORING_GUIDANCE = {
 
 export const ROUNDS = ['ជុំទី១', 'ជុំទី២'];
 
-export const EVAL_STATUSES = [
-  'វាយតម្លៃបាន',
-  'វាយតម្លៃដក២០ពិន្ទុ',
-  'រង់ចាំពិនិត្យ',
-  'មិនអាចវាយតម្លៃបាន',
-];
+export const EVAL_READY = 'វាយតម្លៃបាន';
+export const EVAL_PENDING = 'រង់ចាំពិនិត្យ';
+export const EVAL_REJECTED = 'មិនអាចវាយតម្លៃបាន';
+/** Old records stored the -20 penalty as a status; it is now EVAL_READY + penalty 20. */
+export const LEGACY_EVAL_PENALTY_20 = 'វាយតម្លៃដក២០ពិន្ទុ';
+export const QUICK_PENALTY = 20;
 
-export const ELIGIBLE_EVAL_STATUSES = [
-  'វាយតម្លៃបាន',
-  'វាយតម្លៃដក២០ពិន្ទុ',
-];
+export const EVAL_STATUSES = [EVAL_READY, EVAL_PENDING, EVAL_REJECTED];
 
 export function isEligibleForEvaluation(evalStatus) {
-  return ELIGIBLE_EVAL_STATUSES.includes(evalStatus);
+  return evalStatus === EVAL_READY || evalStatus === LEGACY_EVAL_PENALTY_20;
+}
+
+/** Status text for reports, with the penalty as a note. */
+export function formatEvalStatus(project) {
+  const penalty = Number(project?.penalty) || 0;
+  if (!penalty) return project?.evalStatus || '';
+  const note = penalty === QUICK_PENALTY ? 'ដក២០ពិន្ទុ' : `ដក ${penalty} ពិន្ទុ`;
+  return `${project.evalStatus} (${note})`;
+}
+
+/** Return an openable http(s) URL for a stored report link, or '' if it is not one. */
+export function toSafeUrl(value) {
+  let s = normalizeText(value);
+  if (!s || /\s/.test(s)) return '';
+  if (/^[\w-]+(\.[\w-]+)+\//.test(s)) s = `https://${s}`;
+  if (!/^https?:\/\//i.test(s)) return '';
+  try {
+    return new URL(s).href;
+  } catch {
+    return '';
+  }
 }
 
 /**

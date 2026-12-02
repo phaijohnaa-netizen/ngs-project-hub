@@ -4,7 +4,21 @@
  */
 
 import { dbAdapter, draftManager, generateId } from './firebase-config.js';
-import { PROJECT_MODULE_KEYS, ROUNDS, canonicalProjectType, getSubjectCode, getSubjectEn, inferProjectModule, normalizeText } from './constants.js';
+import {
+  EVAL_PENDING,
+  EVAL_READY,
+  EVAL_REJECTED,
+  LEGACY_EVAL_PENALTY_20,
+  PROJECT_MODULE_KEYS,
+  QUICK_PENALTY,
+  ROUNDS,
+  canonicalProjectType,
+  getSubjectCode,
+  getSubjectEn,
+  inferProjectModule,
+  normalizeText,
+  toSafeUrl,
+} from './constants.js';
 import {
   canAddProject,
   canBulkManageProjects,
@@ -153,7 +167,9 @@ export function evaluateCompleteness(project) {
  * Ensure Step 2 evaluation/scoring fields exist with safe defaults.
  */
 export function normalizeProjectRecord(p) {
-  const evalStatus = p.evalStatus || 'រង់ចាំពិនិត្យ';
+  const isLegacyPenalty = p.evalStatus === LEGACY_EVAL_PENALTY_20;
+  const evalStatus = isLegacyPenalty ? EVAL_READY : p.evalStatus || EVAL_PENDING;
+  const penalty = Number(p.penalty) > 0 ? Number(p.penalty) : isLegacyPenalty ? QUICK_PENALTY : 0;
   const round = ROUNDS.includes(p.round) ? p.round : 'ជុំទី១';
   const projectType = canonicalProjectType(p.projectType);
   const module = inferProjectModule(p.module, projectType);
@@ -172,15 +188,52 @@ export function normalizeProjectRecord(p) {
     score2: null,
     comment2: '',
     rawAverage: null,
-    penalty: evalStatus === 'វាយតម្លៃដក២០ពិន្ទុ' ? 20 : 0,
     finalScore: null,
     result: '',
     rank: null,
     ...p,
+    evalStatus,
+    penalty,
     round,
     module,
     projectType,
   };
+}
+
+/**
+ * Derive rawAverage, finalScore and result from the two scores, the penalty and the status:
+ * - មិនអាចវាយតម្លៃបាន: always ធ្លាក់, with no final score (so it is never ranked)
+ * - រង់ចាំពិនិត្យ: score is calculated but there is no result yet
+ * - វាយតម្លៃបាន: ជាប់ when finalScore >= 50, otherwise ធ្លាក់
+ */
+export function applyEvaluationRules(rawProject) {
+  const p = normalizeProjectRecord(rawProject);
+  const toNum = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
+  const score1 = toNum(p.score1);
+  const score2 = toNum(p.score2);
+  const scores = [score1, score2].filter((v) => v !== null);
+  const rawAverage = scores.length
+    ? Number((scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(2))
+    : null;
+
+  let finalScore = rawAverage === null ? null : Number(Math.max(0, rawAverage - p.penalty).toFixed(2));
+  let result = '';
+  if (p.evalStatus === EVAL_REJECTED) {
+    finalScore = null;
+    result = 'ធ្លាក់';
+  } else if (p.evalStatus === EVAL_READY && finalScore !== null) {
+    result = finalScore >= 50 ? 'ជាប់' : 'ធ្លាក់';
+  }
+
+  return { ...p, score1, score2, rawAverage, finalScore, result };
+}
+
+function parsePenalty(value) {
+  const num = Number(value || 0);
+  if (Number.isNaN(num) || num < 0 || num > 100) {
+    throw new Error('ពិន្ទុដកត្រូវតែជាលេខចន្លោះពី 0 ដល់ 100។');
+  }
+  return Number(num.toFixed(2));
 }
 
 /**
@@ -262,7 +315,7 @@ export async function saveProject(projectInput, user, settings) {
   const projectType = canonicalProjectType(projectInput.projectType);
   const module = inferProjectModule(projectInput.module || existing?.module, projectType);
 
-  const record = normalizeProjectRecord({
+  const record = applyEvaluationRules({
     ...(existing || {}),
     id: existing ? existing.id : generateId('prj'),
     campus,
@@ -290,7 +343,7 @@ export async function saveProject(projectInput, user, settings) {
     studentCount: cleanStudents.length,
     reportLink: normalizeText(projectInput.reportLink),
     shortList: normalizeText(projectInput.shortList) || 'រង់ចាំពិនិត្យ',
-    penalty: evalStatus === 'វាយតម្លៃដក២០ពិន្ទុ' ? 20 : 0,
+    penalty: existing?.penalty || 0,
     updatedAt: new Date().toISOString(),
   });
 
@@ -305,24 +358,55 @@ export async function saveProject(projectInput, user, settings) {
 }
 
 /**
- * Quick update of evalStatus for a single project (Admin & Vice-Admin).
+ * Update evaluation status and/or penalty of one project (Admin & Vice-Admin).
+ * Reads the latest document and writes only the evaluation fields, so scores are never overwritten.
  */
-export async function updateProjectEvalStatus(projectId, evalStatus, user) {
+export async function updateProjectEvaluation(projectId, updates, user) {
   if (!canEditEvalStatus(user)) {
     throw new Error('មានតែប្រធាន និងអនុប្រធានប៉ុណ្ណោះដែលអាចកំណត់ស្ថានភាពវាយតម្លៃបាន។');
   }
-  const all = (await dbAdapter.getCollection('projects')).map(normalizeProjectRecord);
-  const target = all.find((p) => p.id === projectId);
-  if (!target) throw new Error('រកមិនឃើញគម្រោងទេ។');
+  const fresh = await dbAdapter.getDocFresh('projects', projectId);
+  if (!fresh) throw new Error('រកមិនឃើញគម្រោងទេ។');
+  const current = normalizeProjectRecord(fresh);
 
-  target.evalStatus = evalStatus;
-  target.penalty = evalStatus === 'វាយតម្លៃដក២០ពិន្ទុ' ? 20 : 0;
-  if (target.rawAverage !== null && target.rawAverage !== undefined) {
-    target.finalScore = Math.max(0, Number((target.rawAverage - target.penalty).toFixed(2)));
-    target.result = target.finalScore >= 50 ? 'ជាប់' : 'ធ្លាក់';
+  const next = applyEvaluationRules({
+    ...current,
+    evalStatus: updates.evalStatus || current.evalStatus,
+    penalty: updates.penalty === undefined ? current.penalty : parsePenalty(updates.penalty),
+  });
+  const saved = await dbAdapter.mergeDocFields('projects', projectId, {
+    evalStatus: next.evalStatus,
+    penalty: next.penalty,
+    rawAverage: next.rawAverage,
+    finalScore: next.finalScore,
+    result: next.result,
+    updatedAt: new Date().toISOString(),
+  });
+  return normalizeProjectRecord(saved);
+}
+
+export function updateProjectEvalStatus(projectId, evalStatus, user) {
+  return updateProjectEvaluation(projectId, { evalStatus }, user);
+}
+
+/**
+ * Save only the Google Drive report link (project managers, or the mentor while registration is open).
+ * An empty value removes the link.
+ */
+export async function updateProjectReportLink(projectId, link, user, settings) {
+  const fresh = await dbAdapter.getDocFresh('projects', projectId);
+  if (!fresh) throw new Error('រកមិនឃើញគម្រោងទេ។');
+  if (!canEditProject(user, fresh, settings)) {
+    throw new Error('ការចុះឈ្មោះត្រូវបានបិទ ឬអ្នកគ្មានសិទ្ធិកែប្រែគម្រោងនេះទេ។');
   }
-  target.updatedAt = new Date().toISOString();
-  return dbAdapter.saveDoc('projects', target);
+  const reportLink = normalizeText(link) ? toSafeUrl(link) : '';
+  if (normalizeText(link) && !reportLink) {
+    throw new Error('តំណភ្ជាប់មិនត្រឹមត្រូវ។ សូមបិទភ្ជាប់តំណដែលចាប់ផ្តើមដោយ https://');
+  }
+  return dbAdapter.mergeDocFields('projects', projectId, {
+    reportLink,
+    updatedAt: new Date().toISOString(),
+  });
 }
 
 /**
@@ -337,16 +421,13 @@ export async function bulkApproveCompleteProjects(round, user) {
     (p) =>
       (!round || p.round === round) &&
       p.isComplete &&
-      p.evalStatus === 'រង់ចាំពិនិត្យ'
+      p.evalStatus === EVAL_PENDING
   );
   if (toUpdate.length === 0) return 0;
 
-  const updated = toUpdate.map((p) => ({
-    ...p,
-    evalStatus: 'វាយតម្លៃបាន',
-    penalty: 0,
-    updatedAt: new Date().toISOString(),
-  }));
+  const updated = toUpdate.map((p) =>
+    applyEvaluationRules({ ...p, evalStatus: EVAL_READY, updatedAt: new Date().toISOString() })
+  );
   await dbAdapter.saveCollectionBatch('projects', updated);
   return updated.length;
 }
@@ -362,7 +443,7 @@ export async function deleteProject(projectId, user, settings) {
 }
 
 /**
- * Bulk update evalStatus and/or round on selected project IDs (Admin & Vice-Admin only).
+ * Bulk update evalStatus, penalty and/or round on selected project IDs (Admin & Vice-Admin only).
  */
 export async function bulkUpdateSelectedProjects(projectIds = [], updates = {}, actor) {
   if (!canBulkManageProjects(actor)) {
@@ -375,31 +456,15 @@ export async function bulkUpdateSelectedProjects(projectIds = [], updates = {}, 
   const targets = all.filter((p) => idSet.has(p.id));
   if (targets.length === 0) return 0;
 
-  const nextDocs = targets.map((p) => {
-    const nextEvalStatus = updates.evalStatus || p.evalStatus;
-    const nextRound = updates.round || p.round;
-    const penalty = nextEvalStatus === 'វាយតម្លៃដក២០ពិន្ទុ' ? 20 : 0;
-    const nextFinal =
-      p.rawAverage !== null && p.rawAverage !== undefined
-        ? Number(Math.max(0, p.rawAverage - penalty).toFixed(2))
-        : p.finalScore;
-    const nextResult =
-      nextFinal !== null && nextFinal !== undefined
-        ? nextFinal >= 50
-          ? 'ជាប់'
-          : 'ធ្លាក់'
-        : p.result;
-
-    return {
+  const nextDocs = targets.map((p) =>
+    applyEvaluationRules({
       ...p,
-      evalStatus: nextEvalStatus,
-      round: nextRound,
-      penalty,
-      finalScore: nextFinal,
-      result: nextResult,
+      evalStatus: updates.evalStatus || p.evalStatus,
+      round: updates.round || p.round,
+      penalty: updates.penalty === undefined ? p.penalty : parsePenalty(updates.penalty),
       updatedAt: new Date().toISOString(),
-    };
-  });
+    })
+  );
 
   await dbAdapter.saveCollectionBatch('projects', nextDocs);
   return nextDocs.length;

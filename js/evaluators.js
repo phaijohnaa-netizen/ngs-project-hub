@@ -89,7 +89,7 @@ export function computeAutoAssignments(projects = [], selectedEvaluators = [], r
     .filter((p) => (!round || p.round === round) && isEligibleForEvaluation(p.evalStatus));
 
   if (eligible.length === 0) {
-    throw new Error('មិនមានគម្រោងដែលមានស្ថានភាព "វាយតម្លៃបាន" ឬ "វាយតម្លៃដក២០ពិន្ទុ" សម្រាប់ចាត់តាំងទេ។');
+    throw new Error('មិនមានគម្រោងដែលមានស្ថានភាព "វាយតម្លៃបាន" សម្រាប់ចាត់តាំងទេ។');
   }
 
   if (selectedEvaluators.length < 2) {

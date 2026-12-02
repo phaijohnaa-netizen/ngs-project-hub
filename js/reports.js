@@ -3,13 +3,13 @@
  * & Multi-Sheet Excel (.xlsx) Export
  */
 
-import { isEligibleForEvaluation } from './constants.js';
+import { EVAL_PENDING, EVAL_READY, EVAL_REJECTED, formatEvalStatus, isEligibleForEvaluation } from './constants.js';
 import {
   buildSupportSummaryGroups,
   computeEvaluatorWorkload,
   groupMentorsForSupport,
 } from './evaluators.js';
-import { recalculateRanksByRound } from './scoring.js';
+import { recalculateProjectScoreFields, recalculateRanksByRound } from './scoring.js';
 import { formatKhmerDate } from './khmer-date.js';
 
 const REPORT_SETTINGS_KEY = 'ngs_hub_report_settings_v2';
@@ -61,15 +61,30 @@ function escapeHtml(str) {
 }
 
 /**
- * Filter projects by campus (BT/YK/SW/ALL) and round, with fresh scoring & ranking.
+ * Filter projects by campus (BT/YK/SW/ALL) and round, then rank within that selection
+ * so every report starts at rank 1.
  */
 export function getFilteredReportProjects(allProjects = [], settings = DEFAULT_REPORT_SETTINGS) {
-  const ranked = recalculateRanksByRound(allProjects);
-  return ranked.filter((p) => {
+  const selected = allProjects.map(recalculateProjectScoreFields).filter((p) => {
     if (settings.campus && settings.campus !== 'ALL' && p.campus !== settings.campus) return false;
     if (settings.round && p.round !== settings.round) return false;
     return true;
   });
+  return recalculateRanksByRound(selected);
+}
+
+const RESULT_GROUP_ORDER = { [EVAL_READY]: 0, [EVAL_PENDING]: 1, [EVAL_REJECTED]: 2 };
+
+/** Report 4 order: វាយតម្លៃបាន (final score high to low), then រង់ចាំពិនិត្យ, then មិនអាចវាយតម្លៃបាន. */
+export function compareResultRows(a, b) {
+  const groupA = RESULT_GROUP_ORDER[a.evalStatus] ?? 1;
+  const groupB = RESULT_GROUP_ORDER[b.evalStatus] ?? 1;
+  if (groupA !== groupB) return groupA - groupB;
+  if (groupA === 0) {
+    const diff = (b.finalScore ?? -1) - (a.finalScore ?? -1);
+    if (diff !== 0) return diff;
+  }
+  return (a.code || '').localeCompare(b.code || '');
 }
 
 /**
@@ -104,18 +119,14 @@ export function computeReportAggregates(allProjects = [], users = [], supportAss
     .map(([projectType, count]) => ({ projectType, count }))
     .sort((a, b) => b.count - a.count || a.projectType.localeCompare(b.projectType));
 
-  // Results & Ranking (sorted by rank ascending, unscored at bottom)
-  const sortedResults = [...projects].sort((a, b) => {
-    if (a.rank !== null && b.rank !== null) return a.rank - b.rank;
-    if (a.rank !== null) return -1;
-    if (b.rank !== null) return 1;
-    return (a.code || '').localeCompare(b.code || '');
-  });
+  // Results & Ranking, grouped by evaluation status
+  const sortedResults = [...projects].sort(compareResultRows);
 
   const scoredCount = projects.filter((p) => p.finalScore !== null).length;
   const passedCount = projects.filter((p) => p.result === 'ជាប់').length;
   const failedCount = projects.filter((p) => p.result === 'ធ្លាក់').length;
-  const passRate = scoredCount > 0 ? Number(((passedCount / scoredCount) * 100).toFixed(1)) : 0;
+  const decidedCount = passedCount + failedCount; // includes automatic fails
+  const passRate = decidedCount > 0 ? Number(((passedCount / decidedCount) * 100).toFixed(1)) : 0;
 
   return {
     projects,
@@ -222,7 +233,7 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
           <td>${escapeHtml(p.subjectKm)}</td>
           <td>${escapeHtml(p.mentorNameKm || p.mentorNameEn)}</td>
           <td>${escapeHtml(p.topicKm || p.topicEn || '-')}</td>
-          <td class="text-center">${escapeHtml(p.evalStatus)}</td>
+          <td class="text-center">${escapeHtml(formatEvalStatus(p))}</td>
           <td>${escapeHtml(p.evaluator1Name || '-')}</td>
           <td>${escapeHtml(p.evaluator2Name || '-')}</td>
         </tr>`
@@ -370,7 +381,7 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
           <td class="text-center">${p.score2 !== null ? p.score2 : '-'}</td>
           <td class="text-center">${p.penalty ? `-${p.penalty}` : '0'}</td>
           <td class="text-center"><strong>${p.finalScore !== null ? p.finalScore : '-'}</strong></td>
-          <td class="text-center"><strong>${escapeHtml(p.result || '-')}</strong></td>
+          <td class="text-center"><strong>${escapeHtml(p.result || (p.evalStatus === EVAL_PENDING ? EVAL_PENDING : '-'))}</strong></td>
           <td class="text-center"><strong>${p.rank !== null ? p.rank : '-'}</strong></td>
         </tr>`
       )
@@ -409,7 +420,7 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
           <span>ក្លឹបសរុប៖ <strong>${agg.summary.totalClubs}</strong></span>
           <span>បានវាយតម្លៃ៖ <strong>${agg.summary.scoredCount}</strong></span>
           <span>ជាប់ (≥50)៖ <strong class="text-success">${agg.summary.passedCount}</strong></span>
-          <span>ធ្លាក់ (&lt;50)៖ <strong class="text-danger">${agg.summary.failedCount}</strong></span>
+          <span>ធ្លាក់៖ <strong class="text-danger">${agg.summary.failedCount}</strong></span>
           <span>អត្រាជាប់៖ <strong>${agg.summary.passRate}%</strong></span>
         </div>
         <div class="report-type-breakdown">
@@ -457,7 +468,7 @@ export function buildMultiSheetWorkbook(allProjects, users, supportAssignments, 
       p.projectType,
       (p.students || []).map((s) => `${s.nameKm || s.nameEn} (${s.className || '-'})`).join('; '),
       p.students?.length || 0,
-      p.evalStatus,
+      formatEvalStatus(p),
       p.evaluator1Name || '', p.score1 ?? '',
       p.evaluator2Name || '', p.score2 ?? '',
       p.rawAverage ?? '', p.penalty || 0, p.finalScore ?? '',
@@ -479,7 +490,7 @@ export function buildMultiSheetWorkbook(allProjects, users, supportAssignments, 
     ['ល.រ', 'លេខកូដសម្គាល់', 'មុខវិជ្ជា', 'ឈ្មោះគ្រូដឹកនាំ', 'ប្រធានបទ', 'ការងារគម្រោង', 'គណៈកម្មការវាយតម្លៃទី១', 'គណៈកម្មការវាយតម្លៃទី២'],
     ...agg.eligibleProjects.map((p, idx) => [
       idx + 1, p.code, p.subjectKm, p.mentorNameKm, p.topicKm || p.topicEn,
-      p.evalStatus, p.evaluator1Name || '', p.evaluator2Name || '',
+      formatEvalStatus(p), p.evaluator1Name || '', p.evaluator2Name || '',
     ]),
     [],
     ['សេចក្តីសង្ខេបបន្ទុកការងារគណៈកម្មការវាយតម្លៃ'],

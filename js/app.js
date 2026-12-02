@@ -7,9 +7,13 @@
 import {
   BOOK_REPORT_RUBRIC,
   CAMPUSES,
+  EVAL_PENDING,
+  EVAL_READY,
+  EVAL_REJECTED,
   EVAL_STATUSES,
   PROJECT_MODULE_KEYS,
   PROJECT_TYPES,
+  QUICK_PENALTY,
   ROLES,
   ROUND_SCORING_GUIDANCE,
   SHORTLIST_STATUSES,
@@ -21,6 +25,7 @@ import {
   inferProjectModule,
   isEligibleForEvaluation,
   matchModuleFromType,
+  toSafeUrl,
 } from './constants.js';
 import {
   dbAdapter,
@@ -81,6 +86,8 @@ import {
   previewDataCleanup,
   saveProject,
   updateProjectEvalStatus,
+  updateProjectEvaluation,
+  updateProjectReportLink,
 } from './projects.js';
 import {
   commitExcelImport,
@@ -282,9 +289,19 @@ function formatDateTime(iso) {
 
 function getEvalStatusBadgeClass(status) {
   if (status === 'វាយតម្លៃបាន') return 'badge-success';
-  if (status === 'វាយតម្លៃដក២០ពិន្ទុ') return 'badge-warning';
   if (status === 'មិនអាចវាយតម្លៃបាន') return 'badge-danger';
   return 'badge-muted';
+}
+
+function renderPenaltyBadge(project) {
+  return project.penalty ? `<span class="badge badge-danger">-${project.penalty} ពិន្ទុ</span>` : '';
+}
+
+function renderDriveLink(project, label = 'បើក Drive ↗', className = 'btn btn-outline btn-sm') {
+  const url = toSafeUrl(project.reportLink);
+  return url
+    ? `<a class="${className}" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+    : '';
 }
 
 // ==================== POPULATE STATIC DROPDOWNS ====================
@@ -644,7 +661,7 @@ function renderProjectsView() {
 
   const tbody = $('projects-tbody');
   if (list.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="${canBulk ? 10 : 9}" class="empty-cell">មិនមានគម្រោងត្រូវនឹងលក្ខខណ្ឌស្វែងរកទេ។</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="${canBulk ? 11 : 10}" class="empty-cell">មិនមានគម្រោងត្រូវនឹងលក្ខខណ្ឌស្វែងរកទេ។</td></tr>`;
     updateProjectsBulkBar();
     return;
   }
@@ -670,8 +687,17 @@ function renderProjectsView() {
             ${EVAL_STATUSES.map(
               (st) => `<option value="${escapeHtml(st)}" ${p.evalStatus === st ? 'selected' : ''}>${escapeHtml(st)}</option>`
             ).join('')}
-          </select>`
-        : `<span class="badge ${getEvalStatusBadgeClass(p.evalStatus)}">${escapeHtml(p.evalStatus)}</span>`;
+          </select>
+          <button type="button" class="btn btn-sm ${p.penalty === QUICK_PENALTY ? 'btn-danger' : 'btn-outline'}" data-action="toggle-penalty" data-id="${p.id}" aria-pressed="${p.penalty === QUICK_PENALTY}" title="បើក / បិទ ការដក ២០ ពិន្ទុ">ដក២០ពិន្ទុ</button>
+          ${p.penalty && p.penalty !== QUICK_PENALTY ? renderPenaltyBadge(p) : ''}`
+        : `<span class="badge ${getEvalStatusBadgeClass(p.evalStatus)}">${escapeHtml(p.evalStatus)}</span>${renderPenaltyBadge(p)}`;
+
+      const driveLink = renderDriveLink(p);
+      const driveCell = driveLink
+        ? `<div class="action-btns">${driveLink}${canEdit ? `<button type="button" class="btn btn-ghost btn-sm" data-action="edit-drive-link" data-id="${p.id}" title="កែតំណភ្ជាប់">✏️</button>` : ''}</div>`
+        : canEdit
+        ? `<button type="button" class="btn btn-outline btn-sm" data-action="edit-drive-link" data-id="${p.id}">+ ដាក់តំណភ្ជាប់</button>`
+        : '<span class="text-muted small">មិនទាន់មានតំណភ្ជាប់</span>';
 
       const selectCell = canBulk
         ? `<td style="text-align:center;"><input type="checkbox" class="proj-row-checkbox" data-id="${p.id}" ${state.selectedProjectIds.has(p.id) ? 'checked' : ''} /></td>`
@@ -704,6 +730,7 @@ function renderProjectsView() {
             <strong>${p.students?.length || 0} នាក់</strong>
             <div class="topic-en">${studentPreview}${extraCount}</div>
           </td>
+          <td style="white-space:nowrap;">${driveCell}</td>
           <td>
             <div style="display:flex;flex-direction:column;gap:5px;align-items:flex-start;">
               ${evalControl}
@@ -965,8 +992,8 @@ function openProjectDetailModal(project) {
       <div class="detail-item"><div class="detail-label">Project Topic (EN)</div><div class="detail-value">${escapeHtml(project.topicEn || '-')}</div></div>
       <div class="detail-item"><div class="detail-label">ប្រភេទគម្រោង</div><div class="detail-value">${escapeHtml(project.projectType || '-')}</div></div>
       <div class="detail-item"><div class="detail-label">គ្រូដឹកនាំ</div><div class="detail-value">${escapeHtml(project.mentorNameKm)} (${escapeHtml(project.mentorNameEn)}) • ${escapeHtml(project.mentorPhone || '-')}</div></div>
-      <div class="detail-item"><div class="detail-label">ការងារគម្រោង / ស្ថានភាព</div><div class="detail-value">${escapeHtml(project.evalStatus)} • ${project.isComplete ? 'ពេញលេញ' : 'មិនទាន់ពេញលេញ'}</div></div>
-      <div class="detail-item"><div class="detail-label">តំណភ្ជាប់របាយការណ៍</div><div class="detail-value">${project.reportLink ? `<a href="${escapeHtml(project.reportLink)}" target="_blank" rel="noopener">បើកតំណភ្ជាប់ ↗</a>` : 'មិនទាន់មាន'}</div></div>
+      <div class="detail-item"><div class="detail-label">ការងារគម្រោង / ស្ថានភាព</div><div class="detail-value">${escapeHtml(project.evalStatus)} ${renderPenaltyBadge(project)} • ${project.isComplete ? 'ពេញលេញ' : 'មិនទាន់ពេញលេញ'}</div></div>
+      <div class="detail-item"><div class="detail-label">តំណភ្ជាប់របាយការណ៍</div><div class="detail-value">${renderDriveLink(project, 'បើកតំណភ្ជាប់ ↗', '') || 'មិនទាន់មាន'}</div></div>
     </div>
     <h4 style="margin-bottom:8px;">បញ្ជីសិស្សចូលរួម (${project.students?.length || 0} នាក់)</h4>
     <div class="table-responsive">
@@ -977,6 +1004,14 @@ function openProjectDetailModal(project) {
     </div>
   `;
   openModal('project-detail-modal');
+}
+
+function openDriveLinkModal(project) {
+  $('drive-link-modal-title').textContent = `តំណភ្ជាប់ Drive — ${project.code}`;
+  $('drive-link-proj-id').value = project.id;
+  $('drive-link-input').value = project.reportLink || '';
+  openModal('drive-link-modal');
+  $('drive-link-input').focus();
 }
 
 function showDuplicateModal(conflicts) {
@@ -1230,6 +1265,7 @@ function renderEvaluatorCommitteeTab(round) {
                   (st) => `<option value="${escapeHtml(st)}" ${p.evalStatus === st ? 'selected' : ''}>${escapeHtml(st)}</option>`
                 ).join('')}
               </select>
+              ${renderPenaltyBadge(p)}
             </td>
             <td>${buildEvalSelect(1, p.evaluator1Id, allowed1)}</td>
             <td>${buildEvalSelect(2, p.evaluator2Id, allowed2)}</td>
@@ -1350,15 +1386,18 @@ function renderScoringView() {
     banner.innerHTML = `<strong>📝 គម្រោងដែលអ្នកត្រូវវាយតម្លៃ៖</strong> បង្ហាញតែគម្រោងដែលអ្នកត្រូវបានចាត់តាំងជា <strong>គណៈកម្មការវាយតម្លៃទី១</strong> ឬ <strong>ទី២</strong> ប៉ុណ្ណោះ (មិនបង្ហាញគម្រោងដែលអ្នកដឹកនាំឡើយ)។`;
   }
 
-  const visible = getScoringProjectsForUser(state.allProjects, state.user, round).filter((p) => {
+  const statusFilter = $('scoring-status').value;
+  const matched = getScoringProjectsForUser(state.allProjects, state.user, round).filter((p) => {
     if (!q) return true;
     const hay = `${p.code} ${p.topicKm} ${p.topicEn} ${p.subjectKm} ${p.evaluator1Name} ${p.evaluator2Name}`.toLowerCase();
     return hay.includes(q);
   });
+  const visible = matched.filter((p) => !statusFilter || p.evalStatus === statusFilter);
 
   const doneCount = visible.filter((p) => getScoringProgress(p).isComplete).length;
-  const passCount = visible.filter((p) => p.result === 'ជាប់').length;
-  const failCount = visible.filter((p) => p.result === 'ធ្លាក់').length;
+  // Pass/fail count every status, so automatic fails are included while the list shows ready projects
+  const passCount = matched.filter((p) => p.result === 'ជាប់').length;
+  const failCount = matched.filter((p) => p.result === 'ធ្លាក់').length;
 
   $('score-stat-total').textContent = toKhmerDigits(visible.length);
   $('score-stat-done').textContent = toKhmerDigits(doneCount);
@@ -1383,10 +1422,7 @@ function renderScoringView() {
           ? `<span class="rank-badge ${p.rank <= 3 ? 'rank-top' : ''}">#${p.rank}</span>`
           : '<span class="text-muted">-</span>';
 
-      const penaltyTag =
-        p.evalStatus === 'វាយតម្លៃដក២០ពិន្ទុ'
-          ? `<span class="badge badge-danger">-20 ពិន្ទុ</span>`
-          : `<span class="badge ${getEvalStatusBadgeClass(p.evalStatus)}">${escapeHtml(p.evalStatus)}</span>`;
+      const statusHtml = `<span class="badge ${getEvalStatusBadgeClass(p.evalStatus)}">${escapeHtml(p.evalStatus)}</span> ${renderPenaltyBadge(p)}`;
 
       const scoreAvgHtml =
         p.finalScore !== null
@@ -1403,7 +1439,7 @@ function renderScoringView() {
       const slotBadge = userSlot ? `<div class="topic-en">អ្នកជា គ.ក ទី${userSlot === 1 ? '១' : '២'}</div>` : '';
 
       return `
-        <tr>
+        <tr${allowedScore ? ` data-open-scoring="${p.id}" style="cursor:pointer;" title="ចុចដើម្បីដាក់ពិន្ទុ"` : ''}>
           <td>${rankHtml}</td>
           <td><span class="code-chip">${escapeHtml(p.code)}</span></td>
           <td>${escapeHtml(p.subjectKm)}</td>
@@ -1411,7 +1447,7 @@ function renderScoringView() {
             <div class="topic-km">${escapeHtml(p.topicKm || '-')}</div>
             <div class="topic-en">${escapeHtml(p.topicEn || '')}</div>
           </td>
-          <td>${penaltyTag}</td>
+          <td>${statusHtml}</td>
           <td><span class="badge ${progClass}">${prog.label}</span></td>
           <td>
             <div><strong>${p.score1 !== null ? p.score1 : '-'}</strong></div>
@@ -1459,8 +1495,54 @@ function updateScoringLivePreview() {
   }
 
   const penaltyText = calc.penalty > 0 ? ` − ${calc.penalty} (ដកពិន្ទុ)` : '';
-  box.className = `completeness-bar ${calc.result === 'ជាប់' ? 'badge-success' : 'badge-danger'}`;
-  box.textContent = `ការគណនាស្វ័យប្រវត្តិ៖ មធ្យមភាគ ${calc.rawAverage}${penaltyText} = ពិន្ទុចុងក្រោយ ${calc.finalScore} → លទ្ធផល៖ ${calc.result}`;
+  if (calc.evalStatus === EVAL_REJECTED) {
+    box.className = 'completeness-bar badge-danger';
+    box.textContent = `${EVAL_REJECTED} → លទ្ធផល៖ ធ្លាក់ (ស្វ័យប្រវត្តិ គ្មានចំណាត់ថ្នាក់)`;
+    return;
+  }
+  box.className = `completeness-bar ${calc.result === 'ជាប់' ? 'badge-success' : calc.result ? 'badge-danger' : 'badge-info'}`;
+  box.textContent = `ការគណនាស្វ័យប្រវត្តិ៖ មធ្យមភាគ ${calc.rawAverage}${penaltyText} = ពិន្ទុចុងក្រោយ ${calc.finalScore} → លទ្ធផល៖ ${calc.result || EVAL_PENDING}`;
+}
+
+function renderScoringEvaluationPanel() {
+  const { evalStatus, penalty } = activeScoringProject;
+  const editable = canEditEvalStatus(state.user);
+
+  $('score-eval-status').value = evalStatus;
+  $('score-eval-status').disabled = !editable;
+  $('score-penalty-input').value = penalty || 0;
+  $('score-penalty-input').disabled = !editable;
+  const quickBtn = $('score-penalty-20-btn');
+  quickBtn.disabled = !editable;
+  quickBtn.className = `btn ${penalty === QUICK_PENALTY ? 'btn-danger' : 'btn-outline'}`;
+  quickBtn.setAttribute('aria-pressed', String(penalty === QUICK_PENALTY));
+
+  const alert = $('score-penalty-alert');
+  const messages = [];
+  if (evalStatus === EVAL_REJECTED) messages.push(`⚠️ គម្រោងនេះ${EVAL_REJECTED} — លទ្ធផលគឺ ធ្លាក់ ដោយស្វ័យប្រវត្តិ។`);
+  if (penalty) messages.push(`⚠️ ប្រព័ន្ធនឹងដក ${penalty} ពិន្ទុចេញពីមធ្យមភាគ។`);
+  alert.textContent = messages.join(' ');
+  alert.classList.toggle('hidden', messages.length === 0);
+}
+
+async function saveScoringEvaluation(updates) {
+  if (!activeScoringProject) return;
+  const projectId = activeScoringProject.id;
+  try {
+    const saved = await updateProjectEvaluation(projectId, updates, state.user);
+    await loadAllData(false);
+    if (activeScoringProject?.id === projectId) {
+      activeScoringProject.evalStatus = saved.evalStatus;
+      activeScoringProject.penalty = saved.penalty;
+    }
+    showToast('បានរក្សាទុកស្ថានភាពវាយតម្លៃ!', 'success');
+  } catch (err) {
+    showToast(err.message, 'danger');
+  }
+  if (activeScoringProject?.id === projectId) {
+    renderScoringEvaluationPanel();
+    updateScoringLivePreview();
+  }
 }
 
 function renderRubricItems(containerId, rubricDef, valuesMap = {}, partKey = 'book') {
@@ -1548,8 +1630,10 @@ function openScoringModal(project) {
   $('scoring-modal-title').textContent = `ដាក់ពិន្ទុគម្រោង ${project.code} (${project.round || 'ជុំទី១'})`;
   $('score-proj-id').value = project.id;
 
-  // Show -20 penalty alert if applicable
-  $('score-penalty-alert').classList.toggle('hidden', project.evalStatus !== 'វាយតម្លៃដក២០ពិន្ទុ');
+  $('scoring-drive-bar').innerHTML = `<strong>របាយការណ៍ និងវីដេអូ:</strong> ${
+    renderDriveLink(project, 'បើក Drive ↗', 'btn btn-primary btn-sm') || '<span class="text-muted">មិនទាន់មានតំណភ្ជាប់</span>'
+  }`;
+  renderScoringEvaluationPanel();
 
   // Module & Round specific rubric guidance hint
   const modKey = inferProjectModule(project.module, project.projectType);
@@ -1565,7 +1649,6 @@ function openScoringModal(project) {
 
   $('scoring-project-summary').innerHTML = `
     <div class="detail-item"><div class="detail-label">កូដគម្រោង / មុខវិជ្ជា</div><div class="detail-value">${escapeHtml(project.code)} • ${escapeHtml(project.subjectKm)}</div></div>
-    <div class="detail-item"><div class="detail-label">Link របាយការណ៍</div><div class="detail-value">${project.reportLink ? `<a href="${escapeHtml(project.reportLink)}" target="_blank" rel="noopener">បើកឯកសាររបាយការណ៍ ↗</a>` : 'មិនទាន់មាន Link'}</div></div>
     <div class="detail-item"><div class="detail-label">ប្រធានបទ (ខ្មែរ)</div><div class="detail-value">${escapeHtml(project.topicKm || '-')}</div></div>
     <div class="detail-item"><div class="detail-label">Project Topic (EN)</div><div class="detail-value">${escapeHtml(project.topicEn || '-')}</div></div>
   `;
@@ -1774,6 +1857,17 @@ function bindEvents() {
     if (!proj) return;
 
     if (action === 'view-project') openProjectDetailModal(proj);
+    if (action === 'edit-drive-link') openDriveLinkModal(proj);
+    if (action === 'toggle-penalty') {
+      const penalty = proj.penalty === QUICK_PENALTY ? 0 : QUICK_PENALTY;
+      try {
+        await updateProjectEvaluation(proj.id, { penalty }, state.user);
+        await loadAllData(false);
+        showToast(penalty ? `បានដក ២០ ពិន្ទុ (${proj.code})` : `បានលុបការដកពិន្ទុ (${proj.code})`, 'success');
+      } catch (err) {
+        showToast(err.message, 'danger');
+      }
+    }
     if (action === 'edit-project') openProjectModal(proj);
     if (action === 'delete-project') {
       if (!confirm(`តើអ្នកពិតជាចង់លុបគម្រោង ${proj.code} មែនទេ?`)) return;
@@ -1784,6 +1878,21 @@ function bindEvents() {
       } catch (err) {
         showToast(err.message, 'danger');
       }
+    }
+  });
+
+  $('drive-link-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    setCloudSyncStatus('saving');
+    try {
+      await updateProjectReportLink($('drive-link-proj-id').value, $('drive-link-input').value, state.user, state.settings);
+      closeModal('drive-link-modal');
+      await loadAllData(false);
+      setCloudSyncStatus('saved');
+      showToast('បានរក្សាទុកតំណភ្ជាប់ Drive!', 'success');
+    } catch (err) {
+      setCloudSyncStatus('error');
+      showToast(err.message, 'danger');
     }
   });
 
@@ -2310,11 +2419,26 @@ function bindEvents() {
   $('scoring-round').addEventListener('change', renderScoringView);
   $('scoring-search').addEventListener('input', renderScoringView);
 
+  $('scoring-status').addEventListener('change', renderScoringView);
+
+  // Clicking anywhere on a scorable row (or its button) opens the scoring form
   $('scoring-tbody').addEventListener('click', (e) => {
-    const btn = e.target.closest('button[data-action="open-scoring"]');
-    if (!btn) return;
-    const proj = state.allProjects.find((p) => p.id === btn.dataset.id);
+    const row = e.target.closest('tr[data-open-scoring]');
+    if (!row || e.target.closest('a')) return;
+    const proj = state.allProjects.find((p) => p.id === row.dataset.openScoring);
     if (proj) openScoringModal(proj);
+  });
+
+  $('score-eval-status').addEventListener('change', (e) => saveScoringEvaluation({ evalStatus: e.target.value }));
+  $('score-penalty-20-btn').addEventListener('click', () => {
+    saveScoringEvaluation({ penalty: activeScoringProject?.penalty === QUICK_PENALTY ? 0 : QUICK_PENALTY });
+  });
+  $('score-penalty-input').addEventListener('change', (e) => saveScoringEvaluation({ penalty: e.target.value }));
+  // Enter in the penalty box saves the penalty instead of submitting the score form
+  $('score-penalty-input').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    e.target.blur();
   });
 
   $('score-input-value').addEventListener('input', () => {
@@ -2358,7 +2482,7 @@ function bindEvents() {
       await loadAllData(false);
       setCloudSyncStatus('saved');
       showToast(
-        `បានរក្សាទុកពិន្ទុគម្រោង ${saved.code} (ពិន្ទុចុងក្រោយ៖ ${saved.finalScore} • ${saved.result})`,
+        `បានរក្សាទុកពិន្ទុគម្រោង ${saved.code} (ពិន្ទុចុងក្រោយ៖ ${saved.finalScore ?? '-'} • ${saved.result || EVAL_PENDING})`,
         'success'
       );
     } catch (err) {
@@ -2488,12 +2612,14 @@ function bindEvents() {
   $('bulk-apply-btn')?.addEventListener('click', async () => {
     if (!canBulkManageProjects(state.user)) return;
     const ids = Array.from(state.selectedProjectIds);
-    const evalStatus = $('bulk-eval-status-select').value;
+    const choice = $('bulk-eval-status-select').value;
+    const penalty = choice === 'penalty-20' ? QUICK_PENALTY : choice === 'penalty-0' ? 0 : undefined;
+    const evalStatus = penalty === undefined ? choice : '';
     const round = $('bulk-round-select').value;
     if (!ids.length) return showToast('សូមជ្រើសរើសគម្រោងយ៉ាងតិច ១ ជួរ។', 'warning');
-    if (!evalStatus && !round) return showToast('សូមជ្រើសរើសការងារគម្រោង ឬជុំដែលត្រូវប្តូរ។', 'warning');
+    if (!choice && !round) return showToast('សូមជ្រើសរើសការងារគម្រោង ឬជុំដែលត្រូវប្តូរ។', 'warning');
     try {
-      const updatedCount = await bulkUpdateSelectedProjects(ids, { evalStatus, round }, state.user);
+      const updatedCount = await bulkUpdateSelectedProjects(ids, { evalStatus, penalty, round }, state.user);
       state.selectedProjectIds.clear();
       $('bulk-eval-status-select').value = '';
       $('bulk-round-select').value = '';
