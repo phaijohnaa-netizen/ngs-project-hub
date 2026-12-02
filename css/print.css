@@ -26,7 +26,7 @@
   box-sizing: border-box;
   box-shadow: 0 4px 20px rgba(15, 23, 42, 0.12);
   border-radius: 4px;
-  font-family: 'Battambang', 'Khmer OS Battambang', sans-serif;
+  font-family: 'Khmer OS Battambang', 'Battambang', sans-serif;
   font-size: 13px;
   line-height: 1.6;
 }
@@ -281,8 +281,13 @@
   height: 56px;
 }
 
+/* Role titles and signatory names use Muol; the rest of the footer stays Battambang.
+   Muol has a single weight, so <strong> must not synthesize a faux bold. */
+.sig-role,
+.sig-role strong,
 .sig-name {
-  font-weight: 700;
+  font-family: 'Khmer OS Muol Light', 'Moul', serif !important;
+  font-weight: 400 !important;
 }
 
 /* ==================== PRINT MEDIA RULES ==================== */
