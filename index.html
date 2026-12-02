@@ -350,13 +350,13 @@
           </div>
 
           <!-- Layer 3: Full System Backup & Restore (JSON) -->
-          <div id="backup-restore-card" class="card settings-card hidden">
+          <div id="backup-restore-card" class="card settings-card">
             <h3 class="kh-heading section-title">🛡️ ប្រព័ន្ធបម្រុងទុក និងស្តារទិន្នន័យដើម (Full Backup &amp; Restore)</h3>
             <p class="text-muted">ទាញយកឯកសារ <code>.json</code> បម្រុងទុកពេញលេញ (<code>ngs_projects</code>, <code>ngs_users</code>, <code>ngs_evaluations</code>, <code>ngs_support</code>, <code>ngs_settings</code>) ដើម្បីការពារការបាត់បង់ទិន្នន័យ ១០០%។</p>
 
             <div class="form-actions" style="margin-top:14px;">
               <button type="button" id="full-backup-json-btn" class="btn btn-gold">🛡️ ទាញយកឯកសារបម្រុងទុកដើមទាំងអស់ (Full Backup JSON)</button>
-              <div id="restore-json-section" class="hidden" style="display:inline-flex;gap:8px;align-items:center;">
+              <div id="restore-json-section" class="hidden">
                 <input type="file" id="restore-backup-file" accept=".json,application/json" class="hidden" />
                 <button type="button" id="trigger-restore-json-btn" class="btn btn-outline">♻️ ស្តារទិន្នន័យពីឯកសារ Backup (Restore JSON)</button>
               </div>

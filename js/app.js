@@ -306,6 +306,23 @@ function updateModeBadges() {
   );
 }
 
+function syncBackupRestoreVisibility(user = state.user) {
+  const canBackup = Boolean(user && (user.role === 'system_admin' || user.role === 'project_lead'));
+  const canRestore = Boolean(user && user.role === 'system_admin');
+
+  const backupCard = $('backup-restore-card');
+  if (backupCard) {
+    backupCard.classList.toggle('hidden', !canBackup);
+    backupCard.style.display = canBackup ? 'block' : 'none';
+  }
+
+  const restoreSection = $('restore-json-section');
+  if (restoreSection) {
+    restoreSection.classList.toggle('hidden', !canRestore);
+    restoreSection.style.display = canRestore ? 'inline-flex' : 'none';
+  }
+}
+
 async function enterApp(user) {
   state.user = user;
   $('login-screen').classList.add('hidden');
@@ -323,6 +340,7 @@ async function enterApp(user) {
   $('nav-scoring').classList.remove('hidden'); // All roles can access Scoring Workspace (scoped by role)
   $('nav-reports').classList.toggle('hidden', !canManageCommittee(user));
 
+  syncBackupRestoreVisibility(user);
   updateModeBadges();
   await loadAllData(false);
   switchView('projects');
@@ -450,6 +468,10 @@ function switchView(viewName) {
   });
 
   $('page-title').textContent = VIEW_TITLES[viewName] || 'NGS Project Hub';
+  if (viewName === 'settings') {
+    renderSettingsView();
+    syncBackupRestoreVisibility(state.user);
+  }
   if (viewName === 'committee' && canManageCommittee(state.user)) renderCommitteeView();
   if (viewName === 'scoring') renderScoringView();
   if (viewName === 'reports' && canManageCommittee(state.user)) renderReportsView();
@@ -999,8 +1021,7 @@ function renderSettingsView() {
   $('reset-demo-btn')?.classList.toggle('hidden', !isUsingDemoMode() || !isSysAdmin);
 
   // Layer 3: Backup (system_admin & project_lead) and Restore (system_admin only)
-  $('backup-restore-card')?.classList.toggle('hidden', !editable);
-  $('restore-json-section')?.classList.toggle('hidden', !isSysAdmin);
+  syncBackupRestoreVisibility(state.user);
 
   updateSettingsStatusPreview();
 }
