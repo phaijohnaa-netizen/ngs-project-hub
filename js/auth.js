@@ -342,6 +342,12 @@ export async function saveUser(userData, actor) {
     updatedAt: new Date().toISOString(),
   };
 
+  // Local mode replaces the whole record, so carry the user's own photo over (Cloud merge keeps it).
+  if (isUsingDemoMode() && existing?.photoURL) {
+    record.photoURL = existing.photoURL;
+    record.photoUpdatedAt = existing.photoUpdatedAt || '';
+  }
+
   const saved = await dbAdapter.saveDoc('users', record);
   return { ...normalizeUserRecord(saved), authProvisioned };
 }
@@ -372,4 +378,122 @@ export async function deleteUser(userId, actor) {
     throw new Error('មិនអាចលុបគណនីអ្នកគ្រប់គ្រងប្រព័ន្ធ (system_admin) បានទេ។');
   }
   return dbAdapter.deleteDoc('users', userId);
+}
+
+// ==================== SELF-SERVICE ACCOUNT SETTINGS (ALL ROLES) ====================
+
+export const MIN_PASSWORD_LENGTH = 6;
+export const MAX_PHOTO_DATA_URL_LENGTH = 200 * 1024;
+const MAX_PHOTO_URL_LENGTH = 2048;
+
+/** Return the photo value if it is a safe image source (http/https URL or raster data URL), else ''. */
+export function toSafePhotoUrl(value) {
+  const raw = String(value || '').trim();
+  if (/^data:image\/(jpeg|png|webp);base64,[a-z0-9+/]+=*$/i.test(raw)) {
+    return raw.length <= MAX_PHOTO_DATA_URL_LENGTH ? raw : '';
+  }
+  if (!/^https?:\/\//i.test(raw) || raw.length > MAX_PHOTO_URL_LENGTH) return '';
+  try {
+    return new URL(raw).href;
+  } catch {
+    return '';
+  }
+}
+
+const PASSWORD_ERROR_MESSAGES = {
+  'auth/wrong-password': 'ពាក្យសម្ងាត់បច្ចុប្បន្នមិនត្រឹមត្រូវទេ។',
+  'auth/invalid-credential': 'ពាក្យសម្ងាត់បច្ចុប្បន្នមិនត្រឹមត្រូវទេ។',
+  'auth/invalid-login-credentials': 'ពាក្យសម្ងាត់បច្ចុប្បន្នមិនត្រឹមត្រូវទេ។',
+  'auth/weak-password': 'ពាក្យសម្ងាត់ថ្មីខ្សោយពេក។ សូមប្រើពាក្យសម្ងាត់ដែលរឹងមាំជាងនេះ។',
+  'auth/password-does-not-meet-requirements': 'ពាក្យសម្ងាត់ថ្មីមិនត្រូវតាមលក្ខខណ្ឌសុវត្ថិភាពរបស់ប្រព័ន្ធទេ។',
+  'auth/too-many-requests': 'បានព្យាយាមច្រើនដងពេក។ សូមរង់ចាំមួយរយៈ រួចព្យាយាមម្តងទៀត។',
+  'auth/network-request-failed': 'មិនអាចភ្ជាប់អ៊ីនធឺណិតបានទេ។ សូមពិនិត្យការតភ្ជាប់ រួចព្យាយាមម្តងទៀត។',
+  'auth/requires-recent-login': 'សូមចាកចេញ ហើយចូលប្រព័ន្ធម្តងទៀត មុនពេលប្តូរពាក្យសម្ងាត់។',
+  'auth/user-token-expired': 'វគ្គចូលប្រើបានផុតកំណត់។ សូមចាកចេញ ហើយចូលប្រព័ន្ធម្តងទៀត។',
+  'auth/user-disabled': 'គណនីនេះត្រូវបានផ្អាក។ សូមទាក់ទងអ្នកគ្រប់គ្រងប្រព័ន្ធ។',
+};
+
+/**
+ * Change the signed-in user's own password.
+ * Cloud Mode: reauthenticate with Firebase Auth, then updatePassword().
+ * Local Offline Mode: verify and replace the local demo passcode.
+ */
+export async function changeOwnPassword({ currentPassword, newPassword, confirmPassword }) {
+  const user = getCurrentUser();
+  if (!user) throw new Error('សូមចូលប្រព័ន្ធជាមុនសិន។');
+
+  // login() trims passwords, so surrounding spaces in a new password could never be typed back in
+  const current = String(currentPassword || '').trim();
+  const next = String(newPassword || '');
+
+  if (!current || !next || !confirmPassword) {
+    throw new Error('សូមបំពេញពាក្យសម្ងាត់ទាំងបីប្រអប់។');
+  }
+  if (next !== next.trim()) {
+    throw new Error('ពាក្យសម្ងាត់ថ្មីមិនអាចចាប់ផ្តើម ឬបញ្ចប់ដោយដកឃ្លាបានទេ។');
+  }
+  if (next.length < MIN_PASSWORD_LENGTH) {
+    throw new Error('ពាក្យសម្ងាត់ថ្មីត្រូវមានយ៉ាងតិច ៦ តួអក្សរ។');
+  }
+  if (next !== confirmPassword) {
+    throw new Error('ពាក្យសម្ងាត់ថ្មី និងការបញ្ជាក់មិនដូចគ្នាទេ។');
+  }
+  if (next === current) {
+    throw new Error('ពាក្យសម្ងាត់ថ្មីត្រូវខុសពីពាក្យសម្ងាត់បច្ចុប្បន្ន។');
+  }
+
+  if (isUsingDemoMode()) {
+    const record = await dbAdapter.getDocFresh('users', user.id);
+    if (!record) throw new Error('រកមិនឃើញគណនីទេ។');
+    if (record.passcode && record.passcode !== current) {
+      throw new Error('ពាក្យសម្ងាត់បច្ចុប្បន្នមិនត្រឹមត្រូវទេ។');
+    }
+    await dbAdapter.mergeDocFields('users', user.id, { passcode: next, updatedAt: new Date().toISOString() });
+    return;
+  }
+
+  try {
+    const fbAuth = await dbAdapter.getFirebaseAuth();
+    await fbAuth?.auth.authStateReady?.();
+    const authUser = fbAuth?.auth.currentUser;
+    if (!authUser || normalizeText(authUser.email).toLowerCase() !== normalizeText(user.email).toLowerCase()) {
+      throw new Error('វគ្គចូលប្រើបានផុតកំណត់។ សូមចាកចេញ ហើយចូលប្រព័ន្ធម្តងទៀត។');
+    }
+    if (!authUser.providerData?.some((p) => p.providerId === 'password')) {
+      throw new Error('គណនីនេះមិនបានចូលដោយអ៊ីមែល/ពាក្យសម្ងាត់ទេ ដូច្នេះមិនអាចប្តូរពាក្យសម្ងាត់នៅទីនេះបានទេ។');
+    }
+    const credential = fbAuth.authMod.EmailAuthProvider.credential(authUser.email, current);
+    await fbAuth.authMod.reauthenticateWithCredential(authUser, credential);
+    await fbAuth.authMod.updatePassword(authUser, next);
+  } catch (err) {
+    if (!err.code) throw err;
+    throw new Error(PASSWORD_ERROR_MESSAGES[err.code] || `មិនអាចប្តូរពាក្យសម្ងាត់បានទេ (${err.code})។`);
+  }
+}
+
+/** Save (or remove, with '') the signed-in user's own profile photo and refresh the session. */
+export async function updateOwnProfilePhoto(photo) {
+  const user = getCurrentUser();
+  if (!user) throw new Error('សូមចូលប្រព័ន្ធជាមុនសិន។');
+
+  const photoURL = photo ? toSafePhotoUrl(photo) : '';
+  if (photo && !photoURL) {
+    throw new Error('រូបភាព ឬតំណរូបភាពមិនត្រឹមត្រូវទេ។');
+  }
+
+  try {
+    // Write only the photo fields: Firestore rules let non-admins change nothing else
+    await dbAdapter.mergeDocFields('users', user.id, { photoURL, photoUpdatedAt: new Date().toISOString() });
+  } catch (err) {
+    if (err.code === 'permission-denied') {
+      throw new Error('គ្មានសិទ្ធិរក្សាទុករូបថតទេ។ សូមទាក់ទងអ្នកគ្រប់គ្រងប្រព័ន្ធ (Firestore Rules)។');
+    }
+    if (err.name === 'QuotaExceededError') {
+      throw new Error('ទំហំផ្ទុកក្នុង Browser ពេញហើយ។ សូមប្រើតំណរូបភាព (URL) ជំនួសវិញ។');
+    }
+    throw err;
+  }
+
+  setCurrentUser({ ...user, photoURL });
+  return getCurrentUser();
 }

@@ -58,6 +58,7 @@ import {
   canViewAllScoring,
   canViewSettings,
   canViewUsers,
+  changeOwnPassword,
   deleteUser,
   formatUserRoleTitleBadge,
   getCurrentUser,
@@ -71,6 +72,9 @@ import {
   logout,
   resetUserPassword,
   saveUser,
+  toSafePhotoUrl,
+  updateOwnProfilePhoto,
+  MAX_PHOTO_DATA_URL_LENGTH,
 } from './auth.js';
 import {
   RESET_CONFIRM_PHRASE,
@@ -381,7 +385,7 @@ async function enterApp(user) {
   $('login-screen').classList.add('hidden');
   $('app-shell').classList.remove('hidden');
 
-  $('sidebar-user-avatar').textContent = (user.nameEn || user.nameKm || 'U')[0].toUpperCase();
+  renderAvatar($('sidebar-user-avatar'), user);
   $('sidebar-user-name').textContent = user.nameKm || user.nameEn;
   $('sidebar-user-role').textContent = formatUserRoleTitleBadge(user);
 
@@ -2948,12 +2952,217 @@ function bindMentorReportEvents() {
   });
 }
 
+// ==================== USER ACCOUNT SETTING (PHOTO & PASSWORD) ====================
+const MAX_PHOTO_FILE_BYTES = 10 * 1024 * 1024;
+let pendingPhoto = ''; // photo that passed the live preview and is ready to save
+let photoRequestId = 0; // discards slow previews that finish after a newer choice
+
+function renderAvatar(el, user, photo = user?.photoURL) {
+  if (!el) return;
+  const initial = (user?.nameEn || user?.nameKm || 'U')[0].toUpperCase();
+  const src = toSafePhotoUrl(photo);
+  el.textContent = initial;
+  if (!src) return;
+  const img = document.createElement('img');
+  img.alt = '';
+  img.referrerPolicy = 'no-referrer';
+  img.onerror = () => {
+    el.textContent = initial;
+  };
+  img.src = src;
+  el.replaceChildren(img);
+}
+
+function setSettingsMessage(id, message = '', type = 'error') {
+  const el = $(id);
+  el.textContent = message;
+  el.className = message ? `form-${type}` : 'hidden';
+}
+
+function resetPhotoChoice() {
+  photoRequestId++;
+  pendingPhoto = '';
+  $('settings-photo-save-btn').disabled = true;
+  setSettingsMessage('settings-photo-message');
+  renderAvatar($('settings-avatar-preview'), state.user);
+}
+
+function resetPasswordForm() {
+  $('change-password-form').reset();
+  setPasswordVisibility(false);
+  setSettingsMessage('settings-password-message');
+}
+
+function setPasswordVisibility(show) {
+  ['settings-current-password', 'settings-new-password', 'settings-confirm-password'].forEach((id) => {
+    $(id).type = show ? 'text' : 'password';
+  });
+}
+
+function openUserSettings() {
+  if (!state.user) return;
+  closeMobileSidebar();
+  $('profile-photo-form').reset();
+  resetPhotoChoice();
+  resetPasswordForm();
+  $('settings-user-name').textContent = state.user.nameKm || state.user.nameEn;
+  $('settings-user-email').textContent = state.user.email || '';
+  $('settings-user-role').textContent = formatUserRoleTitleBadge(state.user);
+  $('settings-username').value = state.user.email || '';
+  $('settings-photo-remove-btn').disabled = !state.user.photoURL;
+  openModal('user-settings-modal');
+}
+
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('មិនអាចបើករូបភាពនេះបានទេ។ សូមជ្រើសរើសរូបភាព ឬតំណផ្សេង។'));
+    img.src = src;
+  });
+}
+
+/** Center-crop to a square and re-encode as JPEG until the data URL fits the size limit. */
+async function compressImageFile(file) {
+  if (!file.type.startsWith('image/')) throw new Error('សូមជ្រើសរើសឯកសាររូបភាព។');
+  if (file.size > MAX_PHOTO_FILE_BYTES) throw new Error('រូបភាពធំពេក (អតិបរមា ១០MB)។');
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await loadImage(objectUrl);
+    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    const canvas = document.createElement('canvas');
+    for (const [size, quality] of [[320, 0.85], [256, 0.8], [192, 0.7], [128, 0.6]]) {
+      canvas.width = canvas.height = Math.min(size, side);
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff'; // JPEG has no transparency
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(
+        img,
+        (img.naturalWidth - side) / 2,
+        (img.naturalHeight - side) / 2,
+        side,
+        side,
+        0,
+        0,
+        canvas.width,
+        canvas.height
+      );
+      const dataUrl = canvas.toDataURL('image/jpeg', quality);
+      if (dataUrl.length <= MAX_PHOTO_DATA_URL_LENGTH) return dataUrl;
+    }
+    throw new Error('មិនអាចបង្រួមរូបភាពនេះបានទេ។ សូមជ្រើសរើសរូបភាពផ្សេង។');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+async function previewPhoto(getPhoto) {
+  resetPhotoChoice();
+  const requestId = photoRequestId;
+  try {
+    const photo = await getPhoto();
+    if (requestId !== photoRequestId) return;
+    pendingPhoto = photo;
+    renderAvatar($('settings-avatar-preview'), state.user, photo);
+    $('settings-photo-save-btn').disabled = false;
+    setSettingsMessage('settings-photo-message', 'នេះជារូបភាពមើលជាមុន។ ចុច "រក្សាទុករូបថត" ដើម្បីអនុវត្ត។', 'success');
+  } catch (err) {
+    if (requestId !== photoRequestId) return;
+    setSettingsMessage('settings-photo-message', err.message);
+  }
+}
+
+async function saveProfilePhoto(photo) {
+  const saveBtn = $('settings-photo-save-btn');
+  const removeBtn = $('settings-photo-remove-btn');
+  saveBtn.disabled = true;
+  removeBtn.disabled = true;
+  setCloudSyncStatus('saving');
+  try {
+    state.user = await updateOwnProfilePhoto(photo);
+    state.users = state.users.map((u) => (u.id === state.user.id ? { ...u, photoURL: state.user.photoURL } : u));
+    renderAvatar($('sidebar-user-avatar'), state.user);
+    $('profile-photo-form').reset();
+    resetPhotoChoice();
+    setCloudSyncStatus(state.hasUnsavedChanges ? 'unsaved' : 'saved');
+    const done = photo ? 'បានរក្សាទុករូបថតប្រវត្តិរូបរួចរាល់!' : 'បានលុបរូបថតប្រវត្តិរូបរួចរាល់!';
+    setSettingsMessage('settings-photo-message', done, 'success');
+    showToast(done, 'success');
+  } catch (err) {
+    setCloudSyncStatus('error');
+    setSettingsMessage('settings-photo-message', err.message || 'មិនអាចរក្សាទុករូបថតបានទេ។');
+    saveBtn.disabled = !pendingPhoto;
+  } finally {
+    removeBtn.disabled = !state.user?.photoURL;
+  }
+}
+
+function bindUserSettingsEvents() {
+  $('user-settings-btn').addEventListener('click', openUserSettings);
+  // Never leave typed passwords behind in the closed modal
+  $('user-settings-modal').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget || e.target.closest('.modal-close')) resetPasswordForm();
+  });
+
+  $('settings-photo-file').addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    $('settings-photo-url').value = '';
+    if (!file) return resetPhotoChoice();
+    previewPhoto(() => compressImageFile(file));
+  });
+
+  $('settings-photo-url').addEventListener('input', (e) => {
+    const raw = e.target.value.trim();
+    $('settings-photo-file').value = '';
+    if (!raw) return resetPhotoChoice();
+    previewPhoto(async () => {
+      const url = /^https?:/i.test(raw) ? toSafePhotoUrl(raw) : '';
+      if (!url) throw new Error('សូមបញ្ចូលតំណរូបភាពដែលចាប់ផ្តើមដោយ https://');
+      await loadImage(url);
+      return url;
+    });
+  });
+
+  $('profile-photo-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (pendingPhoto) saveProfilePhoto(pendingPhoto);
+  });
+  $('settings-photo-remove-btn').addEventListener('click', () => saveProfilePhoto(''));
+
+  $('settings-show-password').addEventListener('change', (e) => setPasswordVisibility(e.target.checked));
+
+  $('change-password-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('settings-password-save-btn');
+    btn.disabled = true;
+    setSettingsMessage('settings-password-message');
+    try {
+      await changeOwnPassword({
+        currentPassword: $('settings-current-password').value,
+        newPassword: $('settings-new-password').value,
+        confirmPassword: $('settings-confirm-password').value,
+      });
+      resetPasswordForm();
+      const done = 'បានប្តូរពាក្យសម្ងាត់ដោយជោគជ័យ!';
+      setSettingsMessage('settings-password-message', done, 'success');
+      showToast(done, 'success');
+    } catch (err) {
+      setSettingsMessage('settings-password-message', err.message || 'មិនអាចប្តូរពាក្យសម្ងាត់បានទេ។');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
 // ==================== BOOTSTRAP ====================
 async function init() {
   populateDropdowns();
   applyDesktopSidebarPreference();
   bindEvents();
   bindMentorReportEvents();
+  bindUserSettingsEvents();
   updateModeBadges();
 
   const existingSession = getCurrentUser();

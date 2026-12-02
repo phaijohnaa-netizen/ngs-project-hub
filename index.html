@@ -96,13 +96,14 @@
         <button id="refresh-data-btn" class="btn btn-topbar btn-sm" title="ទាញទិន្នន័យឡើងវិញ">
           ↻ ធ្វើបច្ចុប្បន្នភាព
         </button>
-        <div class="topbar-user-badge">
-          <div class="user-avatar" id="sidebar-user-avatar">A</div>
-          <div class="user-info-mini">
-            <div class="user-name muol-heading" id="sidebar-user-name">-</div>
-            <div class="user-role" id="sidebar-user-role">-</div>
-          </div>
-        </div>
+        <button type="button" id="user-settings-btn" class="topbar-user-badge" title="ការកំណត់គណនី (Setting)" aria-haspopup="dialog">
+          <span class="user-avatar" id="sidebar-user-avatar">A</span>
+          <span class="user-info-mini">
+            <span class="user-name muol-heading" id="sidebar-user-name">-</span>
+            <span class="user-role" id="sidebar-user-role">-</span>
+          </span>
+          <span class="user-settings-icon" aria-hidden="true">⚙️</span>
+        </button>
       </div>
     </header>
 
@@ -1268,6 +1269,72 @@
     </div>
   </div>
 
+  <!-- User Account Setting Modal (all roles) -->
+  <div id="user-settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="user-settings-title">
+    <div class="modal-dialog modal-md">
+      <div class="modal-header">
+        <h3 id="user-settings-title" class="kh-heading">⚙️ ការកំណត់ (Setting)</h3>
+        <button type="button" class="icon-btn modal-close" data-close="user-settings-modal" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="settings-profile-card">
+          <div class="user-avatar settings-avatar" id="settings-avatar-preview">A</div>
+          <div>
+            <strong id="settings-user-name">-</strong>
+            <div class="small text-muted" id="settings-user-email">-</div>
+            <div class="small text-muted" id="settings-user-role">-</div>
+          </div>
+        </div>
+
+        <form id="profile-photo-form" class="settings-section" novalidate>
+          <h4 class="kh-heading">🖼️ រូបថតប្រវត្តិរូប (Profile Photo)</h4>
+          <div class="form-group">
+            <label for="settings-photo-file">ផ្ទុករូបភាពពីឧបករណ៍ (ប្រព័ន្ធបង្រួមដោយស្វ័យប្រវត្តិ)</label>
+            <input type="file" id="settings-photo-file" class="input-control" accept="image/jpeg,image/png,image/webp,image/gif" />
+          </div>
+          <div class="form-group">
+            <label for="settings-photo-url">ឬបិទភ្ជាប់តំណរូបភាព (Image URL)</label>
+            <input type="url" id="settings-photo-url" class="input-control" placeholder="https://..." autocomplete="off" />
+          </div>
+          <div id="settings-photo-message" class="hidden" role="status"></div>
+          <div class="settings-actions">
+            <button type="button" id="settings-photo-remove-btn" class="btn btn-outline">លុបរូបថត</button>
+            <button type="submit" id="settings-photo-save-btn" class="btn btn-primary" disabled>💾 រក្សាទុករូបថត</button>
+          </div>
+        </form>
+
+        <form id="change-password-form" class="settings-section" novalidate>
+          <h4 class="kh-heading">🔑 ប្តូរពាក្យសម្ងាត់ (Change Password)</h4>
+          <input type="email" id="settings-username" class="hidden" autocomplete="username" readonly tabindex="-1" />
+          <div class="form-group">
+            <label for="settings-current-password">ពាក្យសម្ងាត់បច្ចុប្បន្ន *</label>
+            <input type="password" id="settings-current-password" class="input-control" autocomplete="current-password" />
+          </div>
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="settings-new-password">ពាក្យសម្ងាត់ថ្មី * (យ៉ាងតិច ៦ តួ)</label>
+              <input type="password" id="settings-new-password" class="input-control" autocomplete="new-password" />
+            </div>
+            <div class="form-group">
+              <label for="settings-confirm-password">បញ្ជាក់ពាក្យសម្ងាត់ថ្មី *</label>
+              <input type="password" id="settings-confirm-password" class="input-control" autocomplete="new-password" />
+            </div>
+          </div>
+          <label class="settings-show-password">
+            <input type="checkbox" id="settings-show-password" /> បង្ហាញពាក្យសម្ងាត់
+          </label>
+          <div id="settings-password-message" class="hidden" role="status"></div>
+          <div class="settings-actions">
+            <button type="submit" id="settings-password-save-btn" class="btn btn-primary">🔑 ប្តូរពាក្យសម្ងាត់</button>
+          </div>
+        </form>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline modal-close" data-close="user-settings-modal">បិទ</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
@@ -1277,7 +1344,7 @@
        Add new js/ modules to the list below. -->
   <script>
     (() => {
-      const APP_VERSION = '2026-12-02.1';
+      const APP_VERSION = '2026-12-02.2';
       const modules = [
         'app', 'auth', 'constants', 'db', 'evaluators', 'firebase-config',
         'importer', 'khmer-date', 'projects', 'reports', 'scoring',

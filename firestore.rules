@@ -42,15 +42,26 @@ service cloud.firestore {
       return !exists(regPath) || get(regPath).data.isOpen == true;
     }
 
+    // A signed-in user changing ONLY the photo fields on their own profile
+    // (matched by uid, or by auth email for profiles whose doc id is not the uid)
+    function isOwnPhotoUpdate(userId) {
+      return isSignedIn()
+        && (userId == request.auth.uid || resource.data.email == request.auth.token.email)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['photoURL', 'photoUpdatedAt'])
+        && request.resource.data.photoURL is string
+        && request.resource.data.photoURL.size() <= 204800;
+    }
+
     // ==================== USERS COLLECTION (ngs_users) ====================
     match /ngs_users/{userId} {
       // Authenticated users can read profiles (needed for mentor/evaluator lookup & dropdowns)
       allow read: if isSignedIn();
 
-      // Only system_admin can create, update roles, or delete user profiles
+      // Only system_admin can create, update roles, or delete user profiles;
+      // every user may additionally set their own profile photo
       // Nobody can delete or downgrade a system_admin account except system_admin themselves (and not self-delete)
       allow create: if isSystemAdmin();
-      allow update: if isSystemAdmin();
+      allow update: if isSystemAdmin() || isOwnPhotoUpdate(userId);
       allow delete: if isSystemAdmin()
                     && resource.data.role != 'system_admin'
                     && userId != request.auth.uid;
