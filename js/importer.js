@@ -8,7 +8,13 @@
  */
 
 import { dbAdapter, generateId } from './firebase-config.js';
-import { getSubjectByKm, getSubjectEn, normalizeKhmerNameKey, normalizeText } from './constants.js';
+import {
+  getSubjectByKm,
+  getSubjectEn,
+  inferProjectModule,
+  normalizeKhmerNameKey,
+  normalizeText,
+} from './constants.js';
 import {
   detectDuplicateStudents,
   evaluateCompleteness,
@@ -442,6 +448,7 @@ export async function commitExcelImport(preview, { skipDuplicates = false } = {}
       topicKm: row.topicKm,
       topicEn: row.topicEn,
       projectType: row.projectType,
+      module: inferProjectModule('', row.projectType),
       students: row.students,
       studentCount: row.studentCount,
       isComplete: row.isComplete,
@@ -449,7 +456,7 @@ export async function commitExcelImport(preview, { skipDuplicates = false } = {}
     };
 
     if (match) {
-      // UPDATE in place: keep id, round, module, evaluators, scores, evalStatus, createdAt and any other
+      // UPDATE in place: keep id, round, evaluators, scores, evalStatus, createdAt and any other
       // stored fields (via ...match). Excel-owned fields below are overwritten with the real cell values so
       // previously shifted values never survive a re-import. Only mentorId is preserved when already linked.
       await dbAdapter.saveDoc('projects', {

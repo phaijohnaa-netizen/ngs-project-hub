@@ -150,12 +150,24 @@ export function evaluateCompleteness(project) {
 }
 
 /**
+ * Resolve a project's module. A projectType that explicitly maps to a module wins over the stored
+ * value (which may be a stale 'ផលិតផល'); otherwise the stored module is kept.
+ */
+function resolveProjectModule(moduleVal, projectType) {
+  const type = normalizeText(projectType);
+  const fromType = inferProjectModule('', type);
+  // 'ផលិតផល' is also inferProjectModule's fallback, so it only counts when projectType says exactly that
+  if (fromType !== 'ផលិតផល' || type === 'ផលិតផល') return fromType;
+  return inferProjectModule(moduleVal, type);
+}
+
+/**
  * Ensure Step 2 evaluation/scoring fields exist with safe defaults.
  */
 export function normalizeProjectRecord(p) {
   const evalStatus = p.evalStatus || 'រង់ចាំពិនិត្យ';
   const round = ROUNDS.includes(p.round) ? p.round : 'ជុំទី១';
-  const module = inferProjectModule(p.module, p.projectType);
+  const module = resolveProjectModule(p.module, p.projectType);
   return {
     round,
     module,
@@ -258,7 +270,7 @@ export async function saveProject(projectInput, user, settings) {
     : (existing?.evalStatus || 'រង់ចាំពិនិត្យ');
 
   const projectType = normalizeText(projectInput.projectType);
-  const module = inferProjectModule(projectInput.module || existing?.module, projectType);
+  const module = resolveProjectModule(projectInput.module || existing?.module, projectType);
 
   const record = normalizeProjectRecord({
     ...(existing || {}),
