@@ -340,6 +340,15 @@ function syncBackupRestoreVisibility(user = state.user) {
   }
 }
 
+function syncDeduplicateUsersButtonVisibility(user = state.user) {
+  const isSysAdmin = Boolean(user && user.role === 'system_admin');
+  const btn = $('deduplicate-users-btn');
+  if (btn) {
+    btn.classList.toggle('hidden', !isSysAdmin);
+    btn.style.display = isSysAdmin ? 'inline-flex' : 'none';
+  }
+}
+
 async function enterApp(user) {
   state.user = user;
   $('login-screen').classList.add('hidden');
@@ -358,6 +367,7 @@ async function enterApp(user) {
   $('nav-reports').classList.toggle('hidden', !canManageCommittee(user));
 
   syncBackupRestoreVisibility(user);
+  syncDeduplicateUsersButtonVisibility(user);
   updateModeBadges();
   await loadAllData(false);
   switchView('projects');
@@ -487,6 +497,10 @@ function switchView(viewName) {
   });
 
   $('page-title').textContent = VIEW_TITLES[viewName] || 'NGS Project Hub';
+  if (viewName === 'users') {
+    renderUsersView();
+    syncDeduplicateUsersButtonVisibility(state.user);
+  }
   if (viewName === 'settings') {
     renderSettingsView();
     syncBackupRestoreVisibility(state.user);
@@ -969,7 +983,7 @@ function renderUsersView() {
   const canEdit = canManageUsers(state.user);
 
   $('add-user-btn').classList.toggle('hidden', !canEdit);
-  $('deduplicate-users-btn')?.classList.toggle('hidden', !canManageSystem(state.user));
+  syncDeduplicateUsersButtonVisibility(state.user);
 
   const filtered = state.users.filter((u) => {
     if (role && u.role !== role) return false;
