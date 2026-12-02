@@ -187,9 +187,10 @@ export function getScoringProjectsForUser(allProjects = [], user, round = '') {
  * then recalculate average, -20 penalty, Pass/Fail, and round rankings.
  */
 export async function submitProjectScore({ projectId, slot, score, comment = '', rubric = null }, actor) {
-  const allProjects = (await dbAdapter.getCollection('projects')).map(normalizeProjectRecord);
-  const target = allProjects.find((p) => p.id === projectId);
-  if (!target) throw new Error('រកមិនឃើញគម្រោងទេ។');
+  // Read the latest state of ONLY this project (never trust a stale list cache for a write)
+  const freshDoc = await dbAdapter.getDocFresh('projects', projectId);
+  if (!freshDoc) throw new Error('រកមិនឃើញគម្រោងទេ។');
+  const target = normalizeProjectRecord(freshDoc);
 
   // Strict conflict check: mentor can NEVER score their own mentored project
   if (target.mentorId && target.mentorId === actor.id) {
@@ -231,14 +232,30 @@ export async function submitProjectScore({ projectId, slot, score, comment = '',
   }
   target.updatedAt = new Date().toISOString();
 
-  // Recalculate scores & ranks across all projects in the same round
-  const updatedAll = recalculateRanksByRound(
-    allProjects.map((p) => (p.id === target.id ? target : p))
-  );
-  const sameRoundDocs = updatedAll.filter((p) => p.round === target.round);
+  // Recompute this project's derived score fields only. Ranks are NOT stored:
+  // they are computed on read via recalculateRanksByRound (see loadAllData / reports).
+  const calc = recalculateProjectScoreFields(target);
 
-  await dbAdapter.saveCollectionBatch('projects', sameRoundDocs);
+  // Write ONLY the fields this submission changed on this single document.
+  const fields = {
+    rawAverage: calc.rawAverage,
+    penalty: calc.penalty,
+    finalScore: calc.finalScore,
+    result: calc.result,
+    updatedAt: target.updatedAt,
+  };
+  if (targetSlot === 1) {
+    fields.score1 = calc.score1;
+    fields.comment1 = target.comment1;
+    if (cleanRubric) fields.rubric1 = cleanRubric;
+  } else {
+    fields.score2 = calc.score2;
+    fields.comment2 = target.comment2;
+    if (cleanRubric) fields.rubric2 = cleanRubric;
+  }
+
+  const saved = await dbAdapter.mergeDocFields('projects', target.id, fields);
   // Layer 1: Clear local scoring draft once confirmed saved
   draftManager.clearDraft(`scoring_${target.id}_slot_${targetSlot}`);
-  return updatedAll.find((p) => p.id === target.id);
+  return normalizeProjectRecord({ ...calc, ...saved });
 }

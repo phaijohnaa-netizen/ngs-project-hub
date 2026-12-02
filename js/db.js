@@ -761,6 +761,68 @@ export const dbAdapter = {
     return structuredClone(cleanRecord);
   },
 
+  /**
+   * Read ONE document with the latest server state (Cloud: single getDoc read, bypassing caches).
+   * Returns null when the document does not exist.
+   */
+  async getDocFresh(collectionName, docId) {
+    if (isUsingDemoMode()) {
+      const list = await this.getCollection(collectionName);
+      const found = list.find((i) => i.id === docId);
+      return found ? structuredClone(found) : null;
+    }
+
+    const ctx = await initFirebaseIfConfigured();
+    const fsColName = FIRESTORE_COLLECTIONS[collectionName] || collectionName;
+    const snap = await ctx.fsMod.getDoc(ctx.fsMod.doc(ctx.db, fsColName, docId));
+    if (!snap.exists()) return null;
+    const record = { id: snap.id, ...snap.data() };
+
+    if (memoryCache[collectionName]) {
+      const idx = memoryCache[collectionName].findIndex((i) => i.id === record.id);
+      if (idx >= 0) memoryCache[collectionName][idx] = record;
+      else memoryCache[collectionName].push(record);
+      writeCloudLocalCache(collectionName, memoryCache[collectionName]);
+    }
+    return structuredClone(record);
+  },
+
+  /**
+   * Merge ONLY the given fields into ONE existing document (single write; other fields are untouched).
+   */
+  async mergeDocFields(collectionName, docId, fields) {
+    if (isUsingDemoMode()) {
+      const list = await this.getCollection(collectionName);
+      const idx = list.findIndex((i) => i.id === docId);
+      if (idx < 0) throw new Error('រកមិនឃើញឯកសារទេ។');
+      list[idx] = { ...list[idx], ...fields, id: docId };
+      localStorage.setItem(STORAGE_KEYS[collectionName], JSON.stringify(list));
+      memoryCache[collectionName] = list;
+      return structuredClone(list[idx]);
+    }
+
+    const ctx = await initFirebaseIfConfigured();
+    const fsColName = FIRESTORE_COLLECTIONS[collectionName] || collectionName;
+    const cleanFields = { ...fields };
+    delete cleanFields.id;
+    if (collectionName === 'users') delete cleanFields.passcode;
+
+    await ctx.fsMod.setDoc(ctx.fsMod.doc(ctx.db, fsColName, docId), cleanFields, { merge: true });
+
+    let merged = { id: docId, ...cleanFields };
+    if (memoryCache[collectionName]) {
+      const idx = memoryCache[collectionName].findIndex((i) => i.id === docId);
+      if (idx >= 0) {
+        memoryCache[collectionName][idx] = { ...memoryCache[collectionName][idx], ...cleanFields };
+        merged = memoryCache[collectionName][idx];
+      } else {
+        memoryCache[collectionName].push(merged);
+      }
+      writeCloudLocalCache(collectionName, memoryCache[collectionName]);
+    }
+    return structuredClone(merged);
+  },
+
   async saveCollectionBatch(collectionName, docsArray) {
     if (isUsingDemoMode()) {
       const list = await this.getCollection(collectionName);
