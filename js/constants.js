@@ -5,7 +5,7 @@
  */
 
 export const CAMPUSES = [
-  { code: 'BT', nameKm: 'បាក់ទូក (BT)', nameEn: 'Bak Touk' },
+  { code: 'BT', nameKm: 'បឹងត្របែក (BT)', nameEn: 'Bak Touk' },
   { code: 'YK', nameKm: 'ព្រះយុគន្ធរ (YK)', nameEn: 'Preah Yukunthor' },
   { code: 'SW', nameKm: 'ព្រះស៊ីសុវត្ថិ (SW)', nameEn: 'Preah Sisowath' },
 ];
