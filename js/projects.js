@@ -4,7 +4,7 @@
  */
 
 import { dbAdapter, draftManager, generateId } from './firebase-config.js';
-import { PROJECT_MODULE_KEYS, ROUNDS, getSubjectCode, getSubjectEn, inferProjectModule, normalizeText } from './constants.js';
+import { PROJECT_MODULE_KEYS, ROUNDS, getSubjectCode, getSubjectEn, inferProjectModule, matchModuleFromType, normalizeText } from './constants.js';
 import {
   canAddProject,
   canBulkManageProjects,
@@ -154,11 +154,7 @@ export function evaluateCompleteness(project) {
  * value (which may be a stale 'ផលិតផល'); otherwise the stored module is kept.
  */
 function resolveProjectModule(moduleVal, projectType) {
-  const type = normalizeText(projectType);
-  const fromType = inferProjectModule('', type);
-  // 'ផលិតផល' is also inferProjectModule's fallback, so it only counts when projectType says exactly that
-  if (fromType !== 'ផលិតផល' || type === 'ផលិតផល') return fromType;
-  return inferProjectModule(moduleVal, type);
+  return matchModuleFromType(projectType) || inferProjectModule(moduleVal, projectType);
 }
 
 /**

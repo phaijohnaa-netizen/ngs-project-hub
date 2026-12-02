@@ -97,28 +97,45 @@ export const PROJECT_MODULES = [
 export const PROJECT_MODULE_KEYS = PROJECT_MODULES.map((m) => m.key);
 
 /**
+ * Comparison key for module / project-type text. Khmer typed in Excel can look identical but differ in
+ * code points, so this drops all whitespace and invisible characters, and joins a vowel ោ typed as េ + ា.
+ */
+function moduleMatchKey(str) {
+  return String(str || '')
+    .normalize('NFC')
+    .replace(/[\s\p{Cf}឴឵]/gu, '')
+    .replace(/េា/g, 'ោ');
+}
+
+const RESEARCH_TYPE_KEYWORDS = [
+  'ស្រាវជ្រាវ',
+  'អ្នកនិពន្ធ',
+  'និយាយសាធារណៈ',
+  'តស៊ូមតិ',
+  'អំណាន',
+  'ក្លឹបព័ត៌មាន',
+  'ក្លឹបនិទានរឿង',
+].map(moduleMatchKey);
+
+/**
+ * Module that a projectType explicitly maps to, or '' when it maps to none.
+ */
+export function matchModuleFromType(projectType) {
+  const t = moduleMatchKey(projectType);
+  if (t.includes(moduleMatchKey('ពិសោធ'))) return 'ពិសោធន៍';
+  if (RESEARCH_TYPE_KEYWORDS.some((k) => t.includes(k))) return 'ស្រាវជ្រាវ';
+  if (t === moduleMatchKey('ផលិតផល')) return 'ផលិតផល';
+  return '';
+}
+
+/**
  * Resolve one of the 3 standardized project modules (ផលិតផល / ស្រាវជ្រាវ / ពិសោធន៍).
  * Falls back to inferring from legacy projectType when module is unset.
  */
 export function inferProjectModule(moduleVal, projectType = '') {
-  const m = normalizeText(moduleVal);
-  if (PROJECT_MODULE_KEYS.includes(m)) return m;
-
-  const t = normalizeText(projectType);
-  if (t === 'ពិសោធន៍' || t.includes('ពិសោធ')) return 'ពិសោធន៍';
-  if (
-    t === 'ស្រាវជ្រាវ' ||
-    t.includes('ស្រាវជ្រាវ') ||
-    t.includes('អ្នកនិពន្ធ') ||
-    t.includes('និយាយសាធារណៈ') ||
-    t.includes('តស៊ូមតិ') ||
-    t.includes('អំណាន') ||
-    t.includes('ក្លឹបព័ត៌មាន') ||
-    t.includes('ក្លឹបនិទានរឿង')
-  ) {
-    return 'ស្រាវជ្រាវ';
-  }
-  return 'ផលិតផល';
+  const m = moduleMatchKey(moduleVal);
+  const key = PROJECT_MODULE_KEYS.find((k) => moduleMatchKey(k) === m);
+  return key || matchModuleFromType(projectType) || 'ផលិតផល';
 }
 
 export function getProjectModuleMeta(moduleKey) {
