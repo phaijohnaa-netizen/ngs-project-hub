@@ -3,7 +3,14 @@
  * & Multi-Sheet Excel (.xlsx) Export
  */
 
-import { EVAL_PENDING, EVAL_READY, EVAL_REJECTED, formatEvalStatus, isEligibleForEvaluation } from './constants.js';
+import {
+  EVAL_PENDING,
+  EVAL_READY,
+  EVAL_REJECTED,
+  formatEvalStatus,
+  isEligibleForEvaluation,
+  normalizeKhmerNameKey,
+} from './constants.js';
 import {
   buildSupportSummaryGroups,
   computeEvaluatorWorkload,
@@ -87,8 +94,60 @@ export function compareResultRows(a, b) {
   return (a.code || '').localeCompare(b.code || '');
 }
 
+/** Evaluation / result counts for a set of projects. */
+function tallyResults(projects = []) {
+  const count = (test) => projects.filter(test).length;
+  const total = projects.length;
+  const passed = count((p) => p.result === 'ជាប់');
+  const failed = count((p) => p.result === 'ធ្លាក់'); // includes មិនអាចវាយតម្លៃបាន
+  const rejected = count((p) => p.evalStatus === EVAL_REJECTED);
+  const failedEvaluated = count((p) => p.evalStatus === EVAL_READY && p.result === 'ធ្លាក់');
+  return {
+    total,
+    evaluated: count((p) => p.evalStatus === EVAL_READY),
+    rejected,
+    passed,
+    failed,
+    failedEvaluated,
+    undecided: total - passed - failed,
+    passPercent: total > 0 ? Math.round((passed / total) * 100) : 0, // ជាប់ / ចំនួនសរុប
+  };
+}
+
+function groupProjectsBy(projects, keyOf) {
+  const groups = new Map();
+  for (const p of projects) {
+    const key = keyOf(p);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(p);
+  }
+  return Array.from(groups.values());
+}
+
+/** One row per mentor and subject, ordered by mentor name. */
+export function buildMentorEvaluationRows(projects = []) {
+  const mentorName = (p) => p.mentorNameKm || p.mentorNameEn || '-';
+  return groupProjectsBy(
+    projects,
+    (p) => `${p.mentorId || normalizeKhmerNameKey(mentorName(p))}__${p.subjectKm || 'ផ្សេងៗ'}`
+  )
+    .map((list) => ({
+      mentorName: mentorName(list[0]),
+      subjectKm: list[0].subjectKm || 'ផ្សេងៗ',
+      ...tallyResults(list),
+    }))
+    .sort((a, b) => a.mentorName.localeCompare(b.mentorName) || a.subjectKm.localeCompare(b.subjectKm));
+}
+
+/** One row per subject, largest first (same order as Report 3). */
+export function buildSubjectResultRows(projects = []) {
+  return groupProjectsBy(projects, (p) => p.subjectKm || 'ផ្សេងៗ')
+    .map((list) => ({ subjectKm: list[0].subjectKm || 'ផ្សេងៗ', ...tallyResults(list) }))
+    .sort((a, b) => b.total - a.total || a.subjectKm.localeCompare(b.subjectKm));
+}
+
 /**
- * Compute consistent aggregate statistics used across all 4 official reports & Excel export.
+ * Compute consistent aggregate statistics used across all official reports & Excel export.
  */
 export function computeReportAggregates(allProjects = [], users = [], supportAssignments = [], settings = DEFAULT_REPORT_SETTINGS) {
   const projects = getFilteredReportProjects(allProjects, settings);
@@ -138,6 +197,9 @@ export function computeReportAggregates(allProjects = [], users = [], supportAss
     bySubject,
     byProjectType,
     sortedResults,
+    mentorEvaluationRows: buildMentorEvaluationRows(projects),
+    subjectResultRows: buildSubjectResultRows(projects),
+    resultTotals: tallyResults(projects),
     summary: {
       totalClubs: projects.length,
       eligibleClubs: eligibleProjects.length,
@@ -210,9 +272,9 @@ function renderOfficialFooter(settings) {
   `;
 }
 
-// ==================== 4 OFFICIAL PRINTABLE TEMPLATES ====================
+// ==================== OFFICIAL PRINTABLE TEMPLATES ====================
 export function getTemplateOrientation(templateId) {
-  return templateId === 'report1' || templateId === 'report4' ? 'landscape' : 'portrait';
+  return ['report1', 'report4', 'report5', 'report6'].includes(templateId) ? 'landscape' : 'portrait';
 }
 
 export function renderOfficialReportHtml(templateId, allProjects, users, supportAssignments, settings) {
@@ -363,6 +425,130 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
           </tr>
         </tbody>
       </table>
+    `;
+  } else if (templateId === 'report5') {
+    title = 'លទ្ធផលវាយតម្លៃការងារគម្រោង (គ្រូដឹកនាំ)';
+    const countCells = (t) => [t.total, t.evaluated, t.rejected, t.passed, t.failed, `${t.passPercent}%`]
+      .map((v) => `<td class="text-center"><strong>${v}</strong></td>`)
+      .join('');
+    const rows = agg.mentorEvaluationRows
+      .map(
+        (m, idx) => `
+        <tr>
+          <td class="text-center">${idx + 1}</td>
+          <td>${escapeHtml(m.mentorName)}</td>
+          <td>${escapeHtml(m.subjectKm)}</td>
+          ${countCells(m)}
+        </tr>`
+      )
+      .join('');
+
+    bodyHtml = `
+      <table class="official-table">
+        <thead>
+          <tr>
+            <th style="width:6%;">ល.រ</th>
+            <th>ឈ្មោះគ្រូដឹកនាំ</th>
+            <th style="width:17%;">មុខវិជ្ជា</th>
+            <th style="width:9%;">ចំនួនសរុប</th>
+            <th style="width:10%;">វាយតម្លៃបាន</th>
+            <th style="width:12%;">មិនវាយតម្លៃបាន</th>
+            <th style="width:8%;">ជាប់</th>
+            <th style="width:8%;">ធ្លាក់</th>
+            <th style="width:10%;">ភាគរយជាប់</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows || '<tr><td colspan="9" class="text-center">មិនមានទិន្នន័យ</td></tr>'}
+          <tr class="grand-total-row">
+            <td colspan="3" class="text-right"><strong>សរុប</strong></td>
+            ${countCells(agg.resultTotals)}
+          </tr>
+        </tbody>
+      </table>
+    `;
+  } else if (templateId === 'report6') {
+    title = 'បញ្ជីការងារគម្រោងត្រូវបានពិនិត្យ វាយតម្លៃ';
+    const rows = [...agg.projects]
+      .sort((a, b) => (a.code || '').localeCompare(b.code || ''))
+      .map(
+        (p, idx) => `
+        <tr>
+          <td class="text-center">${idx + 1}</td>
+          <td class="text-center"><strong>${escapeHtml(p.code)}</strong></td>
+          <td>${escapeHtml(p.subjectKm)}</td>
+          <td>${escapeHtml(p.mentorNameKm || p.mentorNameEn)}</td>
+          <td class="text-center">${escapeHtml(p.mentorGender || '-')}</td>
+          <td>${escapeHtml(p.topicKm || p.topicEn || '-')}</td>
+          <td class="text-center">${escapeHtml(formatEvalStatus(p) || EVAL_PENDING)}</td>
+        </tr>`
+      )
+      .join('');
+
+    bodyHtml = `
+      <table class="official-table">
+        <thead>
+          <tr>
+            <th style="width:5%;">ល.រ</th>
+            <th style="width:12%;">លេខកូដសម្គាល់</th>
+            <th style="width:13%;">មុខវិជ្ជា</th>
+            <th style="width:15%;">ឈ្មោះគ្រូដឹកនាំ</th>
+            <th style="width:6%;">ភេទ</th>
+            <th>ប្រធានបទ</th>
+            <th style="width:17%;">ការងារគម្រោង</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows || '<tr><td colspan="7" class="text-center">មិនមានទិន្នន័យ</td></tr>'}
+        </tbody>
+      </table>
+    `;
+  } else if (templateId === 'report7') {
+    title = 'លទ្ធផលវាយតម្លៃការងារគម្រោងតាមមុខវិជ្ជា';
+    const totals = agg.resultTotals;
+    const countCells = (t) => [t.total, t.passed, t.failed, `${t.passPercent}%`]
+      .map((v) => `<td class="text-center"><strong>${v}</strong></td>`)
+      .join('');
+    const rows = agg.subjectResultRows
+      .map(
+        (s, idx) => `
+        <tr>
+          <td class="text-center">${idx + 1}</td>
+          <td>${escapeHtml(s.subjectKm)}</td>
+          ${countCells(s)}
+        </tr>`
+      )
+      .join('');
+
+    bodyHtml = `
+      <table class="official-table">
+        <thead>
+          <tr>
+            <th style="width:8%;">ល.រ</th>
+            <th>ប្រភេទការងារគម្រោង(មុខវិជ្ជា)</th>
+            <th style="width:14%;">ចំនួនសរុប</th>
+            <th style="width:11%;">ជាប់</th>
+            <th style="width:11%;">ធ្លាក់</th>
+            <th style="width:15%;">ភាគរយជាប់</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows || '<tr><td colspan="6" class="text-center">មិនមានទិន្នន័យ</td></tr>'}
+          <tr class="grand-total-row">
+            <td colspan="2" class="text-right"><strong>សរុប</strong></td>
+            ${countCells(totals)}
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="report-summary-box">
+        <div class="report-summary-metrics">
+          <span>ជាប់៖ <strong class="text-success">${totals.passed}</strong></span>
+          <span>ធ្លាក់ មិនវាយតម្លៃ៖ <strong class="text-danger">${totals.rejected}</strong></span>
+          <span>ធ្លាក់ វាយតម្លៃបាន៖ <strong class="text-danger">${totals.failedEvaluated}</strong></span>
+          ${totals.undecided ? `<span>មិនទាន់មានលទ្ធផល៖ <strong>${totals.undecided}</strong></span>` : ''}
+        </div>
+      </div>
     `;
   } else {
     title = 'បញ្ជីលទ្ធផល និងចំណាត់ថ្នាក់សរុបការងារគម្រោង';
