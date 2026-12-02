@@ -11,7 +11,9 @@ import {
   ROLES,
   SHORTLIST_STATUSES,
   SUBJECTS,
+  getProjectModuleMeta,
   getSubjectEn,
+  inferProjectModule,
   isEligibleForEvaluation,
 } from './constants.js';
 import {
@@ -61,6 +63,7 @@ import {
   RESET_CONFIRM_PHRASE,
   bulkApproveCompleteProjects,
   bulkUpdateSelectedProjects,
+  computeProjectModuleRoundSummary,
   deleteProject,
   evaluateCompleteness,
   executeDataCleanup,
@@ -95,9 +98,11 @@ import {
   submitProjectScore,
 } from './scoring.js';
 import {
+  createDefaultMentorReport,
   exportFullExcelWorkbook,
   getTemplateOrientation,
   loadReportSettings,
+  renderMonthlyMentorReportHtml,
   renderOfficialReportHtml,
   saveReportSettings,
 } from './reports.js';
@@ -110,6 +115,7 @@ const state = {
   projects: [], // visible projects for current user in Step 1 Projects view
   allProjects: [], // full list (normalized + ranked)
   supportAssignments: [],
+  mentorReports: [],
   settings: null,
   activeView: 'projects',
   committeeTab: 'evaluators',
@@ -125,8 +131,10 @@ const state = {
   activeProjectDraftKey: null,
   activeProjectOriginal: null,
   activeScoringDraftKey: null,
+  activeMentorReportDraftKey: null,
   projectDraftTimer: null,
   scoringDraftTimer: null,
+  mentorReportDraftTimer: null,
 };
 
 const VIEW_TITLES = {
@@ -136,6 +144,7 @@ const VIEW_TITLES = {
   importer: 'នាំចូលទិន្នន័យ Excel (Official Importer)',
   committee: 'ចាត់តាំងគណៈកម្មការវាយតម្លៃ និងគាំទ្រ (Committee)',
   scoring: 'វាយតម្លៃ និងដាក់ពិន្ទុគម្រោង (Scoring Workspace)',
+  'mentor-report': 'របាយការណ៍គ្រូដឹកនាំប្រចាំខែ (Monthly Mentor Report)',
   reports: 'បោះពុម្ពរបាយការណ៍ផ្លូវការ PDF & Export Excel',
 };
 
@@ -359,12 +368,13 @@ async function loadAllData(forceRefresh = false) {
     if (forceRefresh) {
       await dbAdapter.refreshAll();
     }
-    const [settings, rawAllProjects, visibleProjects, users, supportAssignments] = await Promise.all([
+    const [settings, rawAllProjects, visibleProjects, users, supportAssignments, mentorReports] = await Promise.all([
       dbAdapter.getSettings(false),
       dbAdapter.getCollection('projects', false),
       listProjectsForUser(state.user, false),
       canViewUsers(state.user) ? listUsers(false) : Promise.resolve([]),
       canManageCommittee(state.user) ? dbAdapter.getCollection('support', false) : Promise.resolve([]),
+      dbAdapter.getCollection('mentorReports', false),
     ]);
 
     state.settings = settings;
@@ -372,6 +382,7 @@ async function loadAllData(forceRefresh = false) {
     state.projects = visibleProjects.map(normalizeProjectRecord);
     state.users = users;
     state.supportAssignments = supportAssignments;
+    state.mentorReports = mentorReports || [];
 
     // Default evaluator & support pools to all users on first load
     if (state.users.length > 0 && state.selectedEvaluatorIds.size === 0) {
@@ -474,6 +485,7 @@ function switchView(viewName) {
   }
   if (viewName === 'committee' && canManageCommittee(state.user)) renderCommitteeView();
   if (viewName === 'scoring') renderScoringView();
+  if (viewName === 'mentor-report') renderMentorReportView();
   if (viewName === 'reports' && canManageCommittee(state.user)) renderReportsView();
 
   if (isMobileViewport()) {
@@ -524,6 +536,7 @@ function renderLockBanner() {
 function getFilteredProjects() {
   const q = $('filter-search').value.trim().toLowerCase();
   const round = $('filter-round').value;
+  const mod = $('filter-module')?.value || '';
   const campus = $('filter-campus').value;
   const subject = $('filter-subject').value;
   const type = $('filter-type').value;
@@ -531,6 +544,7 @@ function getFilteredProjects() {
 
   return state.projects.filter((p) => {
     if (round && p.round !== round) return false;
+    if (mod && p.module !== mod) return false;
     if (campus && p.campus !== campus) return false;
     if (subject && p.subjectKm !== subject) return false;
     if (type && p.projectType !== type) return false;
@@ -579,6 +593,12 @@ function renderProjectsView() {
   $('stat-complete-projects').textContent = completeCount;
   $('stat-incomplete-projects').textContent = list.length - completeCount;
   $('stat-total-students').textContent = totalStudents;
+  const modRound = computeProjectModuleRoundSummary(list);
+  if ($('stat-mod-product')) $('stat-mod-product').textContent = `ផលិតផល (Product)៖ ${modRound.byModule['ផលិតផល'] || 0}`;
+  if ($('stat-mod-research')) $('stat-mod-research').textContent = `ស្រាវជ្រាវ (Research)៖ ${modRound.byModule['ស្រាវជ្រាវ'] || 0}`;
+  if ($('stat-mod-experiment')) $('stat-mod-experiment').textContent = `ពិសោធន៍ (Experiment)៖ ${modRound.byModule['ពិសោធន៍'] || 0}`;
+  if ($('stat-round-1')) $('stat-round-1').textContent = `ជុំទី១៖ ${modRound.byRound['ជុំទី១'] || 0}`;
+  if ($('stat-round-2')) $('stat-round-2').textContent = `ជុំទី២៖ ${modRound.byRound['ជុំទី២'] || 0}`;
   $('th-select-all')?.classList.toggle('hidden', !canBulk);
 
   const tbody = $('projects-tbody');
@@ -632,7 +652,10 @@ function renderProjectsView() {
             <div class="topic-km">${escapeHtml(p.topicKm || '-')}</div>
             <div class="topic-en">${escapeHtml(p.topicEn || '')}</div>
           </td>
-          <td>${escapeHtml(p.projectType || '-')}</td>
+          <td>
+            <span class="badge ${getProjectModuleMeta(p.module).badgeClass}">${escapeHtml(p.module || 'ផលិតផល')}</span>
+            <div class="topic-en">${escapeHtml(p.projectType || '-')}</div>
+          </td>
           <td>
             <div>${escapeHtml(p.mentorNameKm || '-')}</div>
             <div class="topic-en">${escapeHtml(p.mentorNameEn || '')}</div>
@@ -734,6 +757,7 @@ function collectProjectFormDraft() {
   return {
     campus: $('proj-campus').value,
     round: $('proj-round').value,
+    module: $('proj-module')?.value || 'ផលិតផល',
     evalStatus: $('proj-eval-status').value,
     code: $('proj-code').value,
     subjectKm: $('proj-subject-km').value,
@@ -756,6 +780,7 @@ function applyProjectFormValues(source) {
   if (!source) return;
   if (source.campus) $('proj-campus').value = source.campus;
   if (source.round) $('proj-round').value = source.round;
+  if ($('proj-module')) $('proj-module').value = inferProjectModule(source.module, source.projectType);
   if (source.subjectKm !== undefined) $('proj-subject-km').value = source.subjectKm;
   $('proj-subject-en').value = source.subjectEn || getSubjectEn($('proj-subject-km').value);
   if (source.projectType !== undefined) $('proj-type').value = source.projectType;
@@ -820,6 +845,7 @@ function openProjectModal(project = null, skipDraftCheck = false) {
 
   $('proj-campus').value = project?.campus || state.user.campus || 'BT';
   $('proj-round').value = project?.round || 'ជុំទី១';
+  if ($('proj-module')) $('proj-module').value = inferProjectModule(project?.module, project?.projectType);
   $('proj-subject-km').value = project?.subjectKm || (isMentor(state.user) ? state.user.subjectKm || '' : '');
   $('proj-subject-en').value = project?.subjectEn || getSubjectEn($('proj-subject-km').value);
   $('proj-type').value = project?.projectType || '';
@@ -1544,10 +1570,14 @@ function bindEvents() {
   // Manual Refresh button
   $('refresh-data-btn').addEventListener('click', () => loadAllData(true));
 
-  // Project filters
-  ['filter-search', 'filter-round', 'filter-campus', 'filter-subject', 'filter-type', 'filter-completeness'].forEach((id) => {
-    $(id).addEventListener('input', renderProjectsView);
-    $(id).addEventListener('change', renderProjectsView);
+  // Project filters (including Phase 2 3-module & Round 1/2 filters)
+  ['filter-search', 'filter-round', 'filter-module', 'filter-campus', 'filter-subject', 'filter-type', 'filter-completeness'].forEach((id) => {
+    $(id)?.addEventListener('input', renderProjectsView);
+    $(id)?.addEventListener('change', renderProjectsView);
+  });
+
+  $('proj-type')?.addEventListener('change', () => {
+    if ($('proj-module')) $('proj-module').value = inferProjectModule('', $('proj-type').value);
   });
 
   $('add-project-btn').addEventListener('click', () => openProjectModal(null));
@@ -1662,6 +1692,7 @@ function bindEvents() {
         id: $('proj-id').value || null,
         campus: $('proj-campus').value,
         round: $('proj-round').value,
+        module: $('proj-module')?.value || inferProjectModule('', $('proj-type').value),
         evalStatus: $('proj-eval-status').value,
         code: $('proj-code').value,
         subjectKm: $('proj-subject-km').value,
@@ -2044,9 +2075,14 @@ function bindEvents() {
   $('auto-balance-support-btn').addEventListener('click', async () => {
     try {
       const round = $('committee-round').value;
-      await autoBalanceSupportCommittee(Array.from(state.selectedSupportIds), round, state.user);
+      const res = await autoBalanceSupportCommittee(Array.from(state.selectedSupportIds), round, state.user);
       await loadAllData(false);
-      showToast('បានបែងចែកគណៈកម្មការជួយគាំទ្រដោយស្វ័យប្រវត្តិរួចរាល់!', 'success');
+      const sameSubjTotal = (res.memberSummary || []).reduce((s, m) => s + m.sameSubjectCount, 0);
+      const totalClubs = res.updatedProjects?.length || 0;
+      showToast(
+        `បែងចែកគណៈកម្មការជួយគាំទ្រជោគជ័យ (${totalClubs} ក្លឹប • អាទិភាពមុខវិជ្ជាដូចគ្នា ${sameSubjTotal} ក្លឹប)!`,
+        'success'
+      );
     } catch (err) {
       showToast(err.message, 'danger');
     }
@@ -2389,11 +2425,192 @@ function renderReportsPreviewOnly() {
   );
 }
 
+// ==================== PHASE 2: MONTHLY MENTOR REPORT ====================
+function getActiveMentorReportProject() {
+  const id = $('mr-project-select')?.value;
+  return state.projects.find((p) => p.id === id) || state.allProjects.find((p) => p.id === id) || null;
+}
+
+function collectMentorReportFromForm() {
+  const project = getActiveMentorReportProject();
+  const month = $('mr-month')?.value || '2026-12';
+  const rows = document.querySelectorAll('#mr-weeks-tbody tr[data-week]');
+  const weeks = Array.from(rows).map((tr, i) => ({
+    weekNo: i + 1,
+    dateRange: tr.querySelector('.mr-week-date')?.value.trim() || '',
+    progress: tr.querySelector('.mr-week-progress')?.value.trim() || '',
+    activities: tr.querySelector('.mr-week-activities')?.value.trim() || '',
+  }));
+  return {
+    id: project ? `mr_${project.id}_${month}` : '',
+    projectId: project?.id || '',
+    campus: project?.campus || 'BT',
+    month,
+    academicYear: $('mr-academic-year')?.value.trim() || '២០២៦-២០២៧',
+    weeks: weeks.length === 4 ? weeks : createDefaultMentorReport(project, month).weeks,
+    notes: $('mr-notes')?.value.trim() || '',
+    mentorId: project?.mentorId || state.user?.id || '',
+    mentorNameKm: project?.mentorNameKm || state.user?.nameKm || '',
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function renderMentorReportWeeksEditor(weeks = []) {
+  const tbody = $('mr-weeks-tbody');
+  if (!tbody) return;
+  tbody.innerHTML = [1, 2, 3, 4]
+    .map((n, idx) => {
+      const w = weeks[idx] || { weekNo: n, dateRange: '', progress: '', activities: '' };
+      return `
+        <tr data-week="${n}">
+          <td style="text-align:center;font-weight:700;">សប្តាហ៍ទី ${n}</td>
+          <td><input type="text" class="input-control mr-week-date" placeholder="ឧ. ០១-០៧ ធ្នូ" value="${escapeHtml(w.dateRange || '')}" /></td>
+          <td><textarea class="input-control mr-week-progress" rows="2" placeholder="វឌ្ឍនភាពការងារ...">${escapeHtml(w.progress || '')}</textarea></td>
+          <td><textarea class="input-control mr-week-activities" rows="2" placeholder="សកម្មភាព ឬតំណភ្ជាប់រូបភាព...">${escapeHtml(w.activities || '')}</textarea></td>
+        </tr>`;
+    })
+    .join('');
+}
+
+function renderMentorReportPreviewOnly() {
+  const container = $('mentor-report-preview');
+  if (!container) return;
+  const project = getActiveMentorReportProject();
+  const data = collectMentorReportFromForm();
+  container.innerHTML = renderMonthlyMentorReportHtml(project, data, state.reportSettings);
+}
+
+function scheduleMentorReportDraftSave() {
+  renderMentorReportPreviewOnly();
+  if (!state.activeMentorReportDraftKey) return;
+  markUnsavedChanges(true);
+  clearTimeout(state.mentorReportDraftTimer);
+  state.mentorReportDraftTimer = setTimeout(() => {
+    const saved = draftManager.saveDraft(state.activeMentorReportDraftKey, collectMentorReportFromForm());
+    if (saved) {
+      renderDraftStatusBanner(
+        'mentor-report-draft-status',
+        `💾 បានរក្សាទុកព្រាងរបាយការណ៍ស្វ័យប្រវត្តិ (Auto-Draft ${formatSyncTime(saved.updatedAt)})`,
+        'draft-saved'
+      );
+    }
+  }, 1000);
+}
+
+function loadMentorReportFormForSelection(skipDraftCheck = false) {
+  const project = getActiveMentorReportProject();
+  const month = $('mr-month')?.value || '2026-12';
+  clearTimeout(state.mentorReportDraftTimer);
+  state.hasUnsavedChanges = false;
+  renderDraftStatusBanner('mentor-report-draft-status', '');
+
+  if (!project) {
+    state.activeMentorReportDraftKey = null;
+    renderMentorReportWeeksEditor([]);
+    if ($('mr-notes')) $('mr-notes').value = '';
+    renderMentorReportPreviewOnly();
+    return;
+  }
+
+  state.activeMentorReportDraftKey = `mentor_report_${project.id}_${month}`;
+  const docId = `mr_${project.id}_${month}`;
+  const savedDoc = state.mentorReports.find((r) => r.id === docId || (r.projectId === project.id && r.month === month));
+  let source = savedDoc || createDefaultMentorReport(project, month);
+
+  if (!skipDraftCheck) {
+    const draft = draftManager.loadDraft(state.activeMentorReportDraftKey);
+    if (draft?.data) {
+      source = { ...source, ...draft.data };
+      markUnsavedChanges(true);
+      renderDraftStatusBanner(
+        'mentor-report-draft-status',
+        `♻️ បានស្តារព្រាងរបាយការណ៍ស្វ័យប្រវត្តិពីម៉ោង ${formatSyncTime(draft.updatedAt)} — សូមចុច "រក្សាទុកទិន្នន័យ (Save)"`,
+        'draft-recovered',
+        () => {
+          draftManager.clearDraft(state.activeMentorReportDraftKey);
+          state.hasUnsavedChanges = false;
+          loadMentorReportFormForSelection(true);
+          showToast('បានលុបព្រាងរបាយការណ៍រួចរាល់!', 'info');
+        }
+      );
+    }
+  }
+
+  if ($('mr-academic-year')) $('mr-academic-year').value = source.academicYear || state.reportSettings?.academicYear || '២០២៦-២០២៧';
+  if ($('mr-notes')) $('mr-notes').value = source.notes || '';
+  renderMentorReportWeeksEditor(source.weeks);
+  renderMentorReportPreviewOnly();
+}
+
+function renderMentorReportView() {
+  const sel = $('mr-project-select');
+  if (!sel) return;
+  const prevVal = sel.value;
+  const list = state.projects;
+  if (list.length === 0) {
+    sel.innerHTML = '<option value="">-- មិនទាន់មានគម្រោងទេ --</option>';
+  } else {
+    sel.innerHTML = list
+      .map(
+        (p) =>
+          `<option value="${p.id}">${escapeHtml(p.code)} — ${escapeHtml(p.topicKm || p.topicEn || '-')} (${escapeHtml(p.campus)})</option>`
+      )
+      .join('');
+    if (prevVal && list.some((p) => p.id === prevVal)) sel.value = prevVal;
+  }
+  loadMentorReportFormForSelection(false);
+}
+
+function bindMentorReportEvents() {
+  $('mr-project-select')?.addEventListener('change', () => loadMentorReportFormForSelection(false));
+  $('mr-month')?.addEventListener('change', () => loadMentorReportFormForSelection(false));
+  $('mentor-report-form')?.addEventListener('input', scheduleMentorReportDraftSave);
+
+  $('save-mentor-report-btn')?.addEventListener('click', async () => {
+    const project = getActiveMentorReportProject();
+    if (!project) return showToast('សូមជ្រើសរើសគម្រោងជាមុនសិន។', 'warning');
+    setCloudSyncStatus('saving');
+    try {
+      const record = collectMentorReportFromForm();
+      await dbAdapter.saveDoc('mentorReports', record);
+      clearTimeout(state.mentorReportDraftTimer);
+      if (state.activeMentorReportDraftKey) draftManager.clearDraft(state.activeMentorReportDraftKey);
+      state.hasUnsavedChanges = false;
+      renderDraftStatusBanner('mentor-report-draft-status', '');
+      state.mentorReports = await dbAdapter.getCollection('mentorReports', false);
+      setCloudSyncStatus('saved');
+      showToast(`បានរក្សាទុករបាយការណ៍ប្រចាំខែ (${project.code}) លើ Cloud រួចរាល់!`, 'success');
+    } catch (err) {
+      setCloudSyncStatus('error');
+      showToast(err.message || 'មិនអាចរក្សាទុករបាយការណ៍បានទេ', 'danger');
+    }
+  });
+
+  $('print-mentor-report-btn')?.addEventListener('click', () => {
+    const project = getActiveMentorReportProject();
+    if (!project) return showToast('សូមជ្រើសរើសគម្រោងជាមុនសិន។', 'warning');
+    renderMentorReportPreviewOnly();
+    let styleEl = document.getElementById('dynamic-page-orientation');
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = 'dynamic-page-orientation';
+      document.head.appendChild(styleEl);
+    }
+    styleEl.textContent = '@media print { @page { size: A4 portrait; margin: 12mm; } }';
+    document.body.classList.add('printing-mentor-report');
+    const cleanup = () => document.body.classList.remove('printing-mentor-report');
+    window.addEventListener('afterprint', cleanup, { once: true });
+    window.print();
+    setTimeout(cleanup, 1200);
+  });
+}
+
 // ==================== BOOTSTRAP ====================
 async function init() {
   populateDropdowns();
   applyDesktopSidebarPreference();
   bindEvents();
+  bindMentorReportEvents();
   updateModeBadges();
 
   const existingSession = getCurrentUser();

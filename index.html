@@ -135,6 +135,10 @@
         </button>
 
         <div class="nav-section-label">របាយការណ៍ផ្លូវការ (Step 3)</div>
+        <button class="nav-item" data-view="mentor-report" id="nav-mentor-report">
+          <span class="nav-icon">📄</span>
+          <span>របាយការណ៍គ្រូដឹកនាំ (Mentor Report)</span>
+        </button>
         <button class="nav-item" data-view="reports" id="nav-reports">
           <span class="nav-icon">🖨️</span>
           <span>បោះពុម្ពរបាយការណ៍ PDF &amp; Excel</span>
@@ -198,6 +202,23 @@
             </div>
           </div>
 
+          <!-- Phase 2: 3 Project Modules & Round 1/2 Breakdown Bar -->
+          <div id="projects-module-round-summary" class="card toolbar-card" style="padding:10px 16px;">
+            <div class="filters-row" style="justify-content:space-between;gap:8px;">
+              <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                <span class="small text-muted"><strong>ម៉ូឌុលទាំង ៣៖</strong></span>
+                <span class="badge badge-primary" id="stat-mod-product">ផលិតផល (Product)៖ 0</span>
+                <span class="badge badge-info" id="stat-mod-research">ស្រាវជ្រាវ (Research)៖ 0</span>
+                <span class="badge badge-warning" id="stat-mod-experiment">ពិសោធន៍ (Experiment)៖ 0</span>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                <span class="small text-muted"><strong>តាមជុំ៖</strong></span>
+                <span class="badge badge-success" id="stat-round-1">ជុំទី១៖ 0</span>
+                <span class="badge badge-muted" id="stat-round-2">ជុំទី២៖ 0</span>
+              </div>
+            </div>
+          </div>
+
           <!-- Toolbar & Filters -->
           <div class="card toolbar-card">
             <div class="filters-row">
@@ -206,6 +227,12 @@
                 <option value="">ជុំទាំងអស់ (Round)</option>
                 <option value="ជុំទី១">ជុំទី១</option>
                 <option value="ជុំទី២">ជុំទី២</option>
+              </select>
+              <select id="filter-module" class="input-control">
+                <option value="">ម៉ូឌុលទាំងអស់ (Module)</option>
+                <option value="ផលិតផល">ផលិតផល (Product)</option>
+                <option value="ស្រាវជ្រាវ">ស្រាវជ្រាវ (Research)</option>
+                <option value="ពិសោធន៍">ពិសោធន៍ (Experiment)</option>
               </select>
               <select id="filter-campus" class="input-control">
                 <option value="">សាខាទាំងអស់ (Campus)</option>
@@ -736,6 +763,63 @@
           <!-- Live Printable Preview Container -->
           <div id="report-preview-container" class="report-preview-stage"></div>
         </section>
+
+        <!-- ========== VIEW 8: MONTHLY MENTOR REPORT (PHASE 2) ========== -->
+        <section id="view-mentor-report" class="view-section hidden">
+          <div class="card report-settings-card no-print">
+            <div class="report-settings-header">
+              <div>
+                <h3 class="kh-heading section-title">📄 របាយការណ៍វឌ្ឍនភាពប្រចាំខែរបស់គ្រូដឹកនាំ (Monthly Mentor Report)</h3>
+                <p class="text-muted small">ជ្រើសរើសគម្រោង និងខែ ដើម្បីបំពេញតារាងវឌ្ឍនភាព ៤ សប្តាហ៍ (រក្សាទុកព្រាងស្វ័យប្រវត្តិរៀងរាល់ ១ វិនាទី និងបោះពុម្ព A4 PDF)។</p>
+              </div>
+              <div class="form-actions">
+                <button type="button" id="save-mentor-report-btn" class="btn btn-primary">💾 រក្សាទុកទិន្នន័យ (Save)</button>
+                <button type="button" id="print-mentor-report-btn" class="btn btn-gold">🖨️ បោះពុម្ព PDF (A4)</button>
+              </div>
+            </div>
+
+            <form id="mentor-report-form">
+              <div class="form-grid-3">
+                <div class="form-group">
+                  <label for="mr-project-select">ជ្រើសរើសគម្រោង (Auto-Fill Project)</label>
+                  <select id="mr-project-select" class="input-control"></select>
+                </div>
+                <div class="form-group">
+                  <label for="mr-month">ខែរបាយការណ៍ (Report Month)</label>
+                  <input type="month" id="mr-month" class="input-control" value="2026-12" />
+                </div>
+                <div class="form-group">
+                  <label for="mr-academic-year">ឆ្នាំសិក្សា</label>
+                  <input type="text" id="mr-academic-year" class="input-control" value="២០២៦-២០២៧" />
+                </div>
+              </div>
+
+              <div id="mentor-report-draft-status" class="draft-status-bar hidden"></div>
+
+              <div class="table-responsive" style="margin-top:12px;">
+                <table class="data-table table-bordered">
+                  <thead>
+                    <tr>
+                      <th style="width:110px;">សប្តាហ៍</th>
+                      <th style="width:170px;">កាលបរិច្ឆេទ</th>
+                      <th>វឌ្ឍនភាពការងារគម្រោង</th>
+                      <th>សកម្មភាព/រូបភាព</th>
+                    </tr>
+                  </thead>
+                  <tbody id="mr-weeks-tbody"></tbody>
+                </table>
+              </div>
+
+              <div class="form-group" style="margin-top:12px;">
+                <label for="mr-notes">បញ្ហាប្រឈម និងផែនការបន្ទាប់ (Optional)</label>
+                <textarea id="mr-notes" class="input-control" rows="2" placeholder="សរសេរចំណុចប្រឈម ឬផែនការសម្រាប់ខែបន្ទាប់..."></textarea>
+              </div>
+            </form>
+          </div>
+
+          <!-- Live A4 Printable Mentor Report Preview -->
+          <div id="mentor-report-preview" class="report-preview-stage"></div>
+        </section>
       </main>
     </div>
   </div>
@@ -781,16 +865,26 @@
             </div>
           </div>
           <div class="form-group">
+            <label for="proj-module">ម៉ូឌុលគម្រោង (Module) *</label>
+            <select id="proj-module" class="input-control" required>
+              <option value="ផលិតផល">ផលិតផល (Product)</option>
+              <option value="ស្រាវជ្រាវ">ស្រាវជ្រាវ (Research)</option>
+              <option value="ពិសោធន៍">ពិសោធន៍ (Experiment)</option>
+            </select>
+          </div>
+          <div class="form-group">
             <label for="proj-type">ប្រភេទគម្រោង (Project Type) *</label>
             <select id="proj-type" class="input-control" required></select>
           </div>
           <div class="form-group">
-            <label for="proj-shortlist">ស្ថានភាពបញ្ជីខ្លី (Short List)</label>
-            <select id="proj-shortlist" class="input-control"></select>
-          </div>
-          <div class="form-group">
             <label for="proj-eval-status">ការងារគម្រោង (Eval Status)</label>
             <select id="proj-eval-status" class="input-control"></select>
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="proj-shortlist">ស្ថានភាពបញ្ជីខ្លី (Short List)</label>
+            <select id="proj-shortlist" class="input-control"></select>
           </div>
         </div>
 

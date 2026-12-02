@@ -25,6 +25,7 @@ export const FIRESTORE_COLLECTIONS = {
   users: 'ngs_users',
   settings: 'ngs_settings',
   support: 'ngs_support',
+  mentorReports: 'ngs_mentor_reports',
 };
 
 const STORAGE_KEYS = {
@@ -32,6 +33,7 @@ const STORAGE_KEYS = {
   projects: 'ngs_hub_projects_v2',
   settings: 'ngs_hub_settings_v2',
   support: 'ngs_hub_support_v2',
+  mentorReports: 'ngs_hub_mentor_reports_v1',
 };
 
 const CLOUD_CACHE_KEYS = {
@@ -39,6 +41,7 @@ const CLOUD_CACHE_KEYS = {
   projects: 'ngs_hub_cloud_cache_projects_v1',
   settings: 'ngs_hub_cloud_cache_settings_v1',
   support: 'ngs_hub_cloud_cache_support_v1',
+  mentorReports: 'ngs_hub_cloud_cache_mentor_reports_v1',
 };
 
 export const DEFAULT_DEMO_USERS = [
@@ -454,6 +457,7 @@ const memoryCache = {
   projects: null,
   settings: null,
   support: null,
+  mentorReports: null,
 };
 
 let firestoreCtx = null;
@@ -566,6 +570,9 @@ function seedDemoStorageIfNeeded() {
   if (!localStorage.getItem(STORAGE_KEYS.support)) {
     localStorage.setItem(STORAGE_KEYS.support, JSON.stringify([]));
   }
+  if (!localStorage.getItem(STORAGE_KEYS.mentorReports)) {
+    localStorage.setItem(STORAGE_KEYS.mentorReports, JSON.stringify([]));
+  }
 }
 
 export function resetDemoStorage() {
@@ -573,6 +580,7 @@ export function resetDemoStorage() {
   localStorage.setItem(STORAGE_KEYS.projects, JSON.stringify(DEFAULT_DEMO_PROJECTS));
   localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(DEFAULT_DEMO_SETTINGS));
   localStorage.setItem(STORAGE_KEYS.support, JSON.stringify([]));
+  localStorage.setItem(STORAGE_KEYS.mentorReports, JSON.stringify([]));
   clearMemoryCache();
 }
 
@@ -581,6 +589,7 @@ export function clearMemoryCache() {
   memoryCache.projects = null;
   memoryCache.settings = null;
   memoryCache.support = null;
+  memoryCache.mentorReports = null;
 }
 
 export function generateId(prefix = 'id') {

@@ -548,3 +548,215 @@ export function exportFullExcelWorkbook(allProjects, users, supportAssignments, 
   window.XLSX.writeFile(workbook, filename);
   return filename;
 }
+
+// ==================== PHASE 2: MONTHLY MENTOR REPORT AUTO-FILL & A4 PDF ====================
+const KHMER_MONTHS = [
+  'មករា', 'កុម្ភៈ', 'មីនា', 'មេសា', 'ឧសភា', 'មិថុនា',
+  'កក្កដា', 'សីហា', 'កញ្ញា', 'តុលា', 'វិច្ឆិកា', 'ធ្នូ',
+];
+
+function toKhmerDigitsStr(val) {
+  const map = ['០', '១', '២', '៣', '៤', '៥', '៦', '៧', '៨', '៩'];
+  return String(val ?? '').replace(/\d/g, (d) => map[Number(d)]);
+}
+
+export function getSchoolNameByCampus(campus) {
+  return CAMPUS_SCHOOL_NAMES[campus] || CAMPUS_SCHOOL_NAMES.BT;
+}
+
+export function formatKhmerMonthLabel(monthYm = '') {
+  const match = String(monthYm).match(/^(\d{4})-(\d{2})$/);
+  if (!match) return monthYm || 'ប្រចាំខែ';
+  const year = match[1];
+  const monthIdx = Number(match[2]) - 1;
+  const monthName = KHMER_MONTHS[monthIdx] || match[2];
+  return `ខែ${monthName} ឆ្នាំ${toKhmerDigitsStr(year)}`;
+}
+
+export function createDefaultMentorReport(project, monthYm = '') {
+  const now = new Date();
+  const defaultYm =
+    monthYm || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  return {
+    id: project ? `mr_${project.id}_${defaultYm}` : '',
+    projectId: project?.id || '',
+    campus: project?.campus || 'BT',
+    month: defaultYm,
+    academicYear: DEFAULT_REPORT_SETTINGS.academicYear,
+    weeks: [1, 2, 3, 4].map((n) => ({
+      weekNo: n,
+      dateRange: '',
+      progress: '',
+      activities: '',
+    })),
+    notes: '',
+    updatedAt: '',
+  };
+}
+
+/**
+ * Render an official A4 Portrait Khmer Monthly Mentor Report HTML
+ * with campus-aware school header (BT -> វិទ្យាល័យបឹងត្របែក, YK -> វិទ្យាល័យព្រះយុគន្ធរ),
+ * auto-filled project & student roster, and 4-week progress table.
+ */
+export function renderMonthlyMentorReportHtml(project, reportData, reportSettings = DEFAULT_REPORT_SETTINGS) {
+  if (!project) {
+    return `<div class="official-paper paper-portrait"><p class="text-center" style="padding:40px;">សូមជ្រើសរើសគម្រោងដើម្បីបង្ហាញរបាយការណ៍គ្រូដឹកនាំប្រចាំខែ។</p></div>`;
+  }
+
+  const campus = project.campus || reportData?.campus || 'BT';
+  const schoolName = getSchoolNameByCampus(campus);
+  const academicYear = reportData?.academicYear || reportSettings?.academicYear || DEFAULT_REPORT_SETTINGS.academicYear;
+  const monthLabel = formatKhmerMonthLabel(reportData?.month || '');
+  const todayKh = formatKhmerDate(reportSettings?.printDate || new Date().toISOString().slice(0, 10));
+  const lunarDate = reportSettings?.lunarDate || todayKh.lunarDate;
+  const solarDate = reportSettings?.solarDate || todayKh.solarDate;
+
+  const leftLogoHtml = reportSettings?.showLeftLogo !== false
+    ? `<img src="BT_Logo.jpeg" alt="School Logo" class="report-header-logo" onerror="this.style.display='none'" />`
+    : '';
+  const rightLogoHtml = reportSettings?.showRightLogo !== false
+    ? `<img src="NGS_Logo.jpeg" alt="NGS Logo" class="report-header-logo" onerror="this.style.display='none'" />`
+    : '';
+
+  const weeks = Array.isArray(reportData?.weeks) && reportData.weeks.length === 4
+    ? reportData.weeks
+    : createDefaultMentorReport(project, reportData?.month).weeks;
+
+  const studentRows = (project.students || [])
+    .map(
+      (s, i) => `
+      <tr>
+        <td class="text-center">${toKhmerDigitsStr(i + 1)}</td>
+        <td>${escapeHtml(s.nameKm || '-')}</td>
+        <td>${escapeHtml(s.nameEn || '-')}</td>
+        <td class="text-center">${escapeHtml(s.gender || '-')}</td>
+        <td class="text-center">${escapeHtml(s.className || '-')}</td>
+      </tr>`
+    )
+    .join('');
+
+  const weekRows = weeks
+    .map(
+      (w, idx) => `
+      <tr>
+        <td class="text-center"><strong>សប្តាហ៍ទី${toKhmerDigitsStr(w.weekNo || idx + 1)}</strong></td>
+        <td class="text-center">${escapeHtml(w.dateRange || '-')}</td>
+        <td style="white-space:pre-line;">${escapeHtml(w.progress || '')}</td>
+        <td style="white-space:pre-line;">${escapeHtml(w.activities || '')}</td>
+      </tr>`
+    )
+    .join('');
+
+  const notesBlock = reportData?.notes
+    ? `<div class="report-summary-box" style="margin-top:10px;">
+         <strong>បញ្ហាប្រឈម និងផែនការបន្ទាប់៖</strong>
+         <div style="white-space:pre-line;margin-top:4px;">${escapeHtml(reportData.notes)}</div>
+       </div>`
+    : '';
+
+  return `
+    <div class="official-paper paper-portrait">
+      <div class="official-doc-header">
+        <div class="official-kingdom">
+          <div class="official-moul kingdom-title">ព្រះរាជាណាចក្រកម្ពុជា</div>
+          <div class="official-moul motto-title">ជាតិ សាសនា ព្រះមហាក្សត្រ</div>
+          <div class="motto-ornament">❖ ❖ ❖</div>
+        </div>
+
+        <div class="official-org-row">
+          <div class="official-org-left">
+            ${leftLogoHtml}
+            <div class="official-org-text">
+              <div>មន្ទីរអប់រំ យុវជន និងកីឡា</div>
+              <div><strong>${escapeHtml(schoolName)}</strong></div>
+              <div>សាលារៀនជំនាន់ថ្មី (NGS)</div>
+            </div>
+          </div>
+          <div class="official-org-right">
+            ${rightLogoHtml}
+          </div>
+        </div>
+
+        <div class="official-report-title-block">
+          <div class="official-moul report-main-title">របាយការណ៍វឌ្ឍនភាពការងារគម្រោងប្រចាំខែ</div>
+          <div class="report-sub-meta">
+            ${escapeHtml(monthLabel)} • ${escapeHtml(project.round || 'ជុំទី១')} • ឆ្នាំសិក្សា ${escapeHtml(academicYear)}
+          </div>
+        </div>
+      </div>
+
+      <table class="official-table" style="margin-bottom:10px;">
+        <tbody>
+          <tr>
+            <th style="width:18%;text-align:left;">លេខកូដគម្រោង</th>
+            <td style="width:32%;"><strong>${escapeHtml(project.code || '-')}</strong></td>
+            <th style="width:18%;text-align:left;">មុខវិជ្ជា</th>
+            <td style="width:32%;">${escapeHtml(project.subjectKm || '-')}</td>
+          </tr>
+          <tr>
+            <th style="text-align:left;">គ្រូដឹកនាំគម្រោង</th>
+            <td><strong>${escapeHtml(project.mentorNameKm || project.mentorNameEn || '-')}</strong></td>
+            <th style="text-align:left;">ម៉ូឌុល / ប្រភេទ</th>
+            <td>${escapeHtml(project.module || 'ផលិតផល')} (${escapeHtml(project.projectType || '-')})</td>
+          </tr>
+          <tr>
+            <th style="text-align:left;">ប្រធានបទគម្រោង</th>
+            <td colspan="3">
+              <strong>${escapeHtml(project.topicKm || '-')}</strong>
+              ${project.topicEn ? `<div style="font-size:11.5px;color:#334155;">${escapeHtml(project.topicEn)}</div>` : ''}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="official-subtable-title" style="margin-top:8px;">១. បញ្ជីឈ្មោះសិស្សចូលរួម (${toKhmerDigitsStr(project.students?.length || 0)} នាក់)</div>
+      <table class="official-table" style="margin-bottom:12px;">
+        <thead>
+          <tr>
+            <th style="width:8%;">ល.រ</th>
+            <th style="width:32%;">ឈ្មោះសិស្ស (ខ្មែរ)</th>
+            <th style="width:32%;">ឈ្មោះជាអក្សរឡាតាំង (EN)</th>
+            <th style="width:12%;">ភេទ</th>
+            <th style="width:16%;">ថ្នាក់</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${studentRows || '<tr><td colspan="5" class="text-center">មិនទាន់មានឈ្មោះសិស្ស</td></tr>'}
+        </tbody>
+      </table>
+
+      <div class="official-subtable-title">២. តារាងវឌ្ឍនភាពការងារប្រចាំសប្តាហ៍ (${escapeHtml(monthLabel)})</div>
+      <table class="official-table">
+        <thead>
+          <tr>
+            <th style="width:14%;">សប្តាហ៍</th>
+            <th style="width:18%;">កាលបរិច្ឆេទ</th>
+            <th style="width:38%;">វឌ្ឍនភាពការងារគម្រោង</th>
+            <th style="width:30%;">សកម្មភាព/រូបភាព</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${weekRows}
+        </tbody>
+      </table>
+
+      ${notesBlock}
+
+      <div class="official-doc-footer">
+        <div class="sig-col sig-left">
+          <div class="sig-line">បានឃើញ និងឯកភាព</div>
+          <div class="sig-role"><strong>ជ.គណៈគ្រប់គ្រងសាលារៀនជំនាន់ថ្មី</strong></div>
+          <div class="sig-space"></div>
+        </div>
+        <div class="sig-col sig-right">
+          <div class="sig-date">${escapeHtml(lunarDate)}</div>
+          <div class="sig-date">${escapeHtml(solarDate)}</div>
+          <div class="sig-role"><strong>គ្រូដឹកនាំគម្រោង</strong></div>
+          <div class="sig-space"></div>
+          <div class="sig-name">${escapeHtml(project.mentorNameKm || project.mentorNameEn || '')}</div>
+        </div>
+      </div>
+    </div>
+  `;
+}

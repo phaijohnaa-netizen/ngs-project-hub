@@ -4,7 +4,7 @@
  */
 
 import { dbAdapter, draftManager, generateId } from './firebase-config.js';
-import { getSubjectCode, getSubjectEn, normalizeText } from './constants.js';
+import { PROJECT_MODULE_KEYS, ROUNDS, getSubjectCode, getSubjectEn, inferProjectModule, normalizeText } from './constants.js';
 import {
   canAddProject,
   canBulkManageProjects,
@@ -154,13 +154,18 @@ export function evaluateCompleteness(project) {
  */
 export function normalizeProjectRecord(p) {
   const evalStatus = p.evalStatus || 'រង់ចាំពិនិត្យ';
+  const round = ROUNDS.includes(p.round) ? p.round : 'ជុំទី១';
+  const module = inferProjectModule(p.module, p.projectType);
   return {
-    round: 'ជុំទី១',
+    round,
+    module,
     evalStatus,
     evaluator1Id: '',
     evaluator1Name: '',
     evaluator2Id: '',
     evaluator2Name: '',
+    supportCommitteeId: '',
+    supportCommitteeName: '',
     score1: null,
     comment1: '',
     score2: null,
@@ -171,7 +176,26 @@ export function normalizeProjectRecord(p) {
     result: '',
     rank: null,
     ...p,
+    round,
+    module,
   };
+}
+
+/**
+ * Compute summary counts by 3 standardized modules (ផលិតផល / ស្រាវជ្រាវ / ពិសោធន៍) and rounds (ជុំទី១ / ជុំទី២).
+ */
+export function computeProjectModuleRoundSummary(projects = []) {
+  const byModule = {};
+  PROJECT_MODULE_KEYS.forEach((k) => { byModule[k] = 0; });
+  const byRound = {};
+  ROUNDS.forEach((r) => { byRound[r] = 0; });
+
+  for (const raw of projects) {
+    const p = normalizeProjectRecord(raw);
+    byModule[p.module] = (byModule[p.module] || 0) + 1;
+    byRound[p.round] = (byRound[p.round] || 0) + 1;
+  }
+  return { byModule, byRound, total: projects.length };
 }
 
 /**
@@ -233,11 +257,15 @@ export async function saveProject(projectInput, user, settings) {
     ? (normalizeText(projectInput.evalStatus) || existing?.evalStatus || 'រង់ចាំពិនិត្យ')
     : (existing?.evalStatus || 'រង់ចាំពិនិត្យ');
 
+  const projectType = normalizeText(projectInput.projectType);
+  const module = inferProjectModule(projectInput.module || existing?.module, projectType);
+
   const record = normalizeProjectRecord({
     ...(existing || {}),
     id: existing ? existing.id : generateId('prj'),
     campus,
     round: normalizeText(projectInput.round) || existing?.round || 'ជុំទី១',
+    module,
     evalStatus,
     code,
     subjectKm,
@@ -249,7 +277,7 @@ export async function saveProject(projectInput, user, settings) {
     mentorPhone: normalizeText(projectInput.mentorPhone),
     topicKm: normalizeText(projectInput.topicKm),
     topicEn: normalizeText(projectInput.topicEn),
-    projectType: normalizeText(projectInput.projectType),
+    projectType,
     students: cleanStudents,
     studentCount: cleanStudents.length,
     reportLink: normalizeText(projectInput.reportLink),

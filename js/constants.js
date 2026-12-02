@@ -88,6 +88,44 @@ export const SHORTLIST_STATUSES = [
   'មិនជាប់',
 ];
 
+export const PROJECT_MODULES = [
+  { key: 'ផលិតផល', labelKm: 'ផលិតផល', labelEn: 'Product', badgeClass: 'badge-primary' },
+  { key: 'ស្រាវជ្រាវ', labelKm: 'ស្រាវជ្រាវ', labelEn: 'Research', badgeClass: 'badge-info' },
+  { key: 'ពិសោធន៍', labelKm: 'ពិសោធន៍', labelEn: 'Experiment', badgeClass: 'badge-warning' },
+];
+
+export const PROJECT_MODULE_KEYS = PROJECT_MODULES.map((m) => m.key);
+
+/**
+ * Resolve one of the 3 standardized project modules (ផលិតផល / ស្រាវជ្រាវ / ពិសោធន៍).
+ * Falls back to inferring from legacy projectType when module is unset.
+ */
+export function inferProjectModule(moduleVal, projectType = '') {
+  const m = normalizeText(moduleVal);
+  if (PROJECT_MODULE_KEYS.includes(m)) return m;
+
+  const t = normalizeText(projectType);
+  if (t === 'ពិសោធន៍' || t.includes('ពិសោធ')) return 'ពិសោធន៍';
+  if (
+    t === 'ស្រាវជ្រាវ' ||
+    t.includes('ស្រាវជ្រាវ') ||
+    t.includes('អ្នកនិពន្ធ') ||
+    t.includes('និយាយសាធារណៈ') ||
+    t.includes('តស៊ូមតិ') ||
+    t.includes('អំណាន') ||
+    t.includes('ក្លឹបព័ត៌មាន') ||
+    t.includes('ក្លឹបនិទានរឿង')
+  ) {
+    return 'ស្រាវជ្រាវ';
+  }
+  return 'ផលិតផល';
+}
+
+export function getProjectModuleMeta(moduleKey) {
+  const key = inferProjectModule(moduleKey);
+  return PROJECT_MODULES.find((m) => m.key === key) || PROJECT_MODULES[0];
+}
+
 export const ROUNDS = ['ជុំទី១', 'ជុំទី២'];
 
 export const EVAL_STATUSES = [

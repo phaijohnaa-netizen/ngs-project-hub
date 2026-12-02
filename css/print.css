@@ -291,8 +291,21 @@
   #view-settings,
   #view-importer,
   #view-committee,
-  #view-scoring {
+  #view-scoring,
+  #view-mentor-report {
     display: none !important;
+  }
+
+  body.printing-mentor-report #view-reports {
+    display: none !important;
+  }
+
+  body.printing-mentor-report #view-mentor-report {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
   }
 
   #app-shell,
