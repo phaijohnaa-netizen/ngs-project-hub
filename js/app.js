@@ -22,11 +22,13 @@ import {
 } from './constants.js';
 import {
   dbAdapter,
+  deduplicateUsersInDb,
   draftManager,
   exportFullBackupJson,
   isUsingDemoMode,
   migrateLocalDataToFirebase,
   parseBackupJson,
+  planUserDeduplication,
   resetDemoStorage,
   restoreFullBackupJson,
   setOfflineModeForced,
@@ -89,6 +91,7 @@ import {
   autoBalanceSupportCommittee,
   buildSupportSummaryGroups,
   computeEvaluatorWorkload,
+  deduplicateUsersPool,
   getAllowedEvaluatorsForSlot,
   groupMentorsForSupport,
   manualSwapEvaluator,
@@ -966,6 +969,7 @@ function renderUsersView() {
   const canEdit = canManageUsers(state.user);
 
   $('add-user-btn').classList.toggle('hidden', !canEdit);
+  $('deduplicate-users-btn')?.classList.toggle('hidden', !canManageSystem(state.user));
 
   const filtered = state.users.filter((u) => {
     if (role && u.role !== role) return false;
@@ -1128,21 +1132,26 @@ function renderCommitteeView() {
 }
 
 function renderEvaluatorCommitteeTab(round) {
-  const roundProjects = state.allProjects.filter((p) => p.round === round);
+  const campus = $('committee-campus')?.value || '';
+  const poolUsers = deduplicateUsersPool(state.users, campus);
+  const roundProjects = state.allProjects.filter(
+    (p) => p.round === round && (!campus || p.campus === campus)
+  );
   const eligibleProjects = roundProjects.filter((p) => isEligibleForEvaluation(p.evalStatus));
+  const visibleSelectedCount = poolUsers.filter((u) => state.selectedEvaluatorIds.has(u.id)).length;
 
-  $('eval-pool-count').textContent = `គណៈកម្មការ៖ ${state.selectedEvaluatorIds.size} នាក់`;
+  $('eval-pool-count').textContent = `គណៈកម្មការ៖ ${visibleSelectedCount} / ${poolUsers.length} នាក់`;
   $('eval-eligible-count').textContent = `គម្រោងអាចវាយតម្លៃបាន៖ ${eligibleProjects.length}`;
 
-  // Evaluator Pool checkboxes
-  $('evaluator-pool-grid').innerHTML = state.users
+  // Deduplicated Evaluator Pool checkboxes (filtered by Campus if selected)
+  $('evaluator-pool-grid').innerHTML = poolUsers
     .map(
       (u) => `
       <label class="pool-chip">
         <input type="checkbox" class="eval-pool-checkbox" value="${u.id}" ${state.selectedEvaluatorIds.has(u.id) ? 'checked' : ''} />
         <div>
           <strong>${escapeHtml(u.nameKm)}</strong>
-          <span class="pool-chip-meta">${escapeHtml(u.subjectKm || '-')} • ${escapeHtml(ROLES[u.role]?.labelKm || u.role)}</span>
+          <span class="pool-chip-meta">${escapeHtml(u.campus || '-')} • ${escapeHtml(u.subjectKm || '-')} • ${escapeHtml(ROLES[u.role]?.labelKm || u.role)}</span>
         </div>
       </label>`
     )
@@ -1156,8 +1165,8 @@ function renderEvaluatorCommitteeTab(round) {
     tbody.innerHTML = roundProjects
       .map((p, idx) => {
         const eligible = isEligibleForEvaluation(p.evalStatus);
-        const allowed1 = getAllowedEvaluatorsForSlot(p, 1, state.users);
-        const allowed2 = getAllowedEvaluatorsForSlot(p, 2, state.users);
+        const allowed1 = getAllowedEvaluatorsForSlot(p, 1, poolUsers);
+        const allowed2 = getAllowedEvaluatorsForSlot(p, 2, poolUsers);
 
         const buildEvalSelect = (slot, currentId, allowedList) => {
           if (!eligible) return `<span class="text-muted small">មិនទាន់អនុម័ត</span>`;
@@ -1199,7 +1208,7 @@ function renderEvaluatorCommitteeTab(round) {
   }
 
   // Workload Summary Panel
-  const workload = computeEvaluatorWorkload(state.allProjects, state.users, round);
+  const workload = computeEvaluatorWorkload(roundProjects, poolUsers, round);
   const wTbody = $('workload-summary-tbody');
   if (workload.length === 0) {
     wTbody.innerHTML = `<tr><td colspan="6" class="empty-cell">មិនទាន់មានការចាត់តាំងគណៈកម្មការវាយតម្លៃទេ។ សូមចុច "⚡ ចាត់តាំងស្វ័យប្រវត្តិ"។</td></tr>`;
@@ -1221,21 +1230,25 @@ function renderEvaluatorCommitteeTab(round) {
 }
 
 function renderSupportCommitteeTab(round) {
-  // Support pool checkboxes
-  $('support-pool-grid').innerHTML = state.users
+  const campus = $('committee-campus')?.value || '';
+  const poolUsers = deduplicateUsersPool(state.users, campus);
+  const campusProjects = campus ? state.allProjects.filter((p) => p.campus === campus) : state.allProjects;
+
+  // Deduplicated Support Committee pool checkboxes
+  $('support-pool-grid').innerHTML = poolUsers
     .map(
       (u) => `
       <label class="pool-chip">
         <input type="checkbox" class="support-pool-checkbox" value="${u.id}" ${state.selectedSupportIds.has(u.id) ? 'checked' : ''} />
         <div>
           <strong>${escapeHtml(u.nameKm)}</strong>
-          <span class="pool-chip-meta">${escapeHtml(u.subjectKm || '-')}</span>
+          <span class="pool-chip-meta">${escapeHtml(u.campus || '-')} • ${escapeHtml(u.subjectKm || '-')}</span>
         </div>
       </label>`
     )
     .join('');
 
-  const mentorRows = groupMentorsForSupport(state.allProjects, state.supportAssignments, round);
+  const mentorRows = groupMentorsForSupport(campusProjects, state.supportAssignments, round);
 
   // Mentor assignment table
   const assignTbody = $('support-assign-tbody');
@@ -1253,7 +1266,7 @@ function renderSupportCommitteeTab(round) {
           <td>
             <select class="input-control inline-select support-member-select" data-mentor-id="${escapeHtml(m.mentorId)}">
               <option value="">-- ជ្រើសរើសគណៈកម្មការជួយគាំទ្រ --</option>
-              ${state.users
+              ${poolUsers
                 .map(
                   (u) =>
                     `<option value="${u.id}" ${m.supportCommitteeId === u.id ? 'selected' : ''}>${escapeHtml(u.nameKm)} (${escapeHtml(u.subjectKm || '-')})</option>`
@@ -1829,6 +1842,42 @@ function bindEvents() {
 
   $('add-user-btn').addEventListener('click', () => openUserModal(null));
 
+  $('deduplicate-users-btn')?.addEventListener('click', async () => {
+    if (!canManageSystem(state.user)) return;
+    const preview = planUserDeduplication(state.users);
+    if (preview.removedCount === 0) {
+      showToast('មិនមានគណនីឈ្មោះ ឬអ៊ីមែលជាន់គ្នាទេ!', 'info');
+      return;
+    }
+    const sampleNames = preview.toDelete
+      .slice(0, 6)
+      .map((d) => d.nameKm || d.name || d.email)
+      .join(', ');
+    const more = preview.removedCount > 6 ? ` ... (+${preview.removedCount - 6})` : '';
+    if (
+      !confirm(
+        `រកឃើញគណនីជាន់គ្នាចំនួន ${preview.removedCount} (${sampleNames}${more})។\nប្រព័ន្ធនឹងរក្សាទុកគណនីចម្បង/Admin ហើយលុបគណនីជាន់គ្នា។ តើអ្នកយល់ព្រមបន្តទេ?`
+      )
+    ) {
+      return;
+    }
+    setCloudSyncStatus('saving');
+    try {
+      const res = await deduplicateUsersInDb(state.user);
+      state.selectedEvaluatorIds.clear();
+      state.selectedSupportIds.clear();
+      await loadAllData(true);
+      setCloudSyncStatus('saved');
+      showToast(
+        `បានសម្អាតគណនីជាន់គ្នាចំនួន ${res.removedCount} រួចរាល់ (នៅសល់ ${res.remainingCount} គណនី)!`,
+        'success'
+      );
+    } catch (err) {
+      setCloudSyncStatus('error');
+      showToast(err.message || 'មិនអាចសម្អាតគណនីជាន់គ្នាបានទេ', 'danger');
+    }
+  });
+
   $('users-tbody').addEventListener('click', async (e) => {
     const btn = e.target.closest('button[data-action]');
     if (!btn) return;
@@ -2077,22 +2126,32 @@ function bindEvents() {
   });
 
   $('committee-round').addEventListener('change', renderCommitteeView);
+  $('committee-campus')?.addEventListener('change', renderCommitteeView);
 
   $('evaluator-pool-grid').addEventListener('change', (e) => {
     const cb = e.target.closest('.eval-pool-checkbox');
     if (!cb) return;
     if (cb.checked) state.selectedEvaluatorIds.add(cb.value);
     else state.selectedEvaluatorIds.delete(cb.value);
-    $('eval-pool-count').textContent = `គណៈកម្មការ៖ ${state.selectedEvaluatorIds.size} នាក់`;
+    const campus = $('committee-campus')?.value || '';
+    const poolUsers = deduplicateUsersPool(state.users, campus);
+    const visibleSelectedCount = poolUsers.filter((u) => state.selectedEvaluatorIds.has(u.id)).length;
+    $('eval-pool-count').textContent = `គណៈកម្មការ៖ ${visibleSelectedCount} / ${poolUsers.length} នាក់`;
   });
 
   $('eval-select-all-btn').addEventListener('click', () => {
-    state.users.forEach((u) => state.selectedEvaluatorIds.add(u.id));
+    const campus = $('committee-campus')?.value || '';
+    deduplicateUsersPool(state.users, campus).forEach((u) => state.selectedEvaluatorIds.add(u.id));
     renderCommitteeView();
   });
 
   $('eval-clear-all-btn').addEventListener('click', () => {
-    state.selectedEvaluatorIds.clear();
+    const campus = $('committee-campus')?.value || '';
+    if (campus) {
+      deduplicateUsersPool(state.users, campus).forEach((u) => state.selectedEvaluatorIds.delete(u.id));
+    } else {
+      state.selectedEvaluatorIds.clear();
+    }
     renderCommitteeView();
   });
 

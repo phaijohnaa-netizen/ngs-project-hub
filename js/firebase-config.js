@@ -63,11 +63,13 @@ export {
   clearMemoryCache,
   createAuthUserWithSecondaryApp,
   dbAdapter,
+  deduplicateUsersInDb,
   draftManager,
   exportFullBackupJson,
   generateId,
   migrateLocalDataToFirebase,
   parseBackupJson,
+  planUserDeduplication,
   resetDemoStorage,
   restoreFullBackupJson,
 } from './db.js';

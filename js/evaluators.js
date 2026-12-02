@@ -30,12 +30,51 @@ export function validateEvaluatorPair(project, evaluator1Id, evaluator2Id) {
 }
 
 /**
+ * Deduplicate users in Evaluator Pool & Support Committee lists by normalized
+ * Khmer/English name + campus so the same mentor never appears twice.
+ * Optionally filters by campus (e.g., 'BT', 'YK', 'SW', or '' for all).
+ */
+export function deduplicateUsersPool(users = [], campusFilter = '') {
+  const roleWeight = { system_admin: 400, project_lead: 300, vice_admin: 200, mentor: 100 };
+  const scoreUser = (u) => {
+    let s = roleWeight[u.role] || 50;
+    const email = String(u.email || '').trim().toLowerCase();
+    if (email && !email.startsWith('support.') && !email.startsWith('auto.')) s += 20;
+    const subj = normalizeText(u.subjectKm);
+    if (subj && subj !== 'ផ្សេងៗ' && subj !== '-') s += 10;
+    if (normalizeText(u.nameEn)) s += 5;
+    if (normalizeText(u.phone)) s += 5;
+    return s;
+  };
+
+  const map = new Map();
+  for (const u of users) {
+    if (!u) continue;
+    const uCampus = normalizeText(u.campus || '').toUpperCase();
+    if (campusFilter && uCampus !== campusFilter.toUpperCase()) continue;
+
+    const nameKey = normalizeKhmerNameKey(u.nameKm || u.name || u.nameEn || '');
+    const key = nameKey ? `${nameKey}::${uCampus}` : String(u.id || u.email || Math.random());
+
+    const existing = map.get(key);
+    if (!existing || scoreUser(u) > scoreUser(existing)) {
+      map.set(key, u);
+    }
+  }
+
+  return Array.from(map.values()).sort((a, b) =>
+    String(a.nameKm || a.nameEn || '').localeCompare(String(b.nameKm || b.nameEn || ''))
+  );
+}
+
+/**
  * Return allowed evaluator dropdown options for a given project & slot (1 or 2),
  * automatically excluding the project's mentor and the other assigned evaluator.
  */
 export function getAllowedEvaluatorsForSlot(project, slot, evaluatorPool = []) {
   const otherId = slot === 1 ? project.evaluator2Id : project.evaluator1Id;
-  return evaluatorPool.filter(
+  const deduped = deduplicateUsersPool(evaluatorPool);
+  return deduped.filter(
     (ev) => ev.id !== project.mentorId && (!otherId || ev.id !== otherId)
   );
 }

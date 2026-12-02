@@ -17,6 +17,7 @@ import {
   hasRealFirebaseKey,
   isUsingDemoMode,
 } from './firebase-config.js';
+import { normalizeKhmerNameKey, normalizeText } from './constants.js';
 
 export const SYSTEM_OWNER_EMAIL = 'phaijohnaa@gmail.com';
 
@@ -1113,5 +1114,165 @@ export async function restoreFullBackupJson(parsedBackup, actor) {
     evaluationsMerged,
     supportRestored: ngs_support.length,
     settingsRestored: Boolean(ngs_settings),
+  };
+}
+
+// ==================== USER DEDUPLICATION (SYSTEM ADMIN ONLY) ====================
+const ROLE_PRIORITY = {
+  system_admin: 400,
+  project_lead: 300,
+  vice_admin: 200,
+  mentor: 100,
+};
+
+function scoreUserRecordPriority(u) {
+  let score = ROLE_PRIORITY[u.role] || 50;
+  const email = String(u.email || '').trim().toLowerCase();
+  if (email === SYSTEM_OWNER_EMAIL) score += 1000;
+  if (email && !email.startsWith('support.') && !email.startsWith('auto.')) score += 25;
+  const subj = normalizeText(u.subjectKm);
+  if (subj && subj !== 'ផ្សេងៗ' && subj !== '-') score += 15;
+  if (normalizeText(u.nameEn)) score += 5;
+  if (normalizeText(u.phone)) score += 5;
+  if (normalizeText(u.projectTitle)) score += 5;
+  return score;
+}
+
+/**
+ * Pure planner that detects duplicate users by normalized (nameKm/name + campus) OR email,
+ * selects the highest-priority primary record (preserving admin/lead/vice roles & real metadata),
+ * and lists redundant duplicate IDs to remove.
+ */
+export function planUserDeduplication(users = []) {
+  const n = users.length;
+  const parent = Array.from({ length: n }, (_, i) => i);
+  const find = (x) => (parent[x] === x ? x : (parent[x] = find(parent[x])));
+  const union = (a, b) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  };
+
+  const byNameCampus = new Map();
+  const byEmail = new Map();
+
+  users.forEach((u, idx) => {
+    const nameKey = normalizeKhmerNameKey(u.nameKm || u.name || u.nameEn || '');
+    const campusKey = normalizeText(u.campus || '').toUpperCase();
+    if (nameKey) {
+      const composite = `${nameKey}::${campusKey}`;
+      if (byNameCampus.has(composite)) union(byNameCampus.get(composite), idx);
+      else byNameCampus.set(composite, idx);
+    }
+    const emailKey = String(u.email || '').trim().toLowerCase();
+    if (emailKey) {
+      if (byEmail.has(emailKey)) union(byEmail.get(emailKey), idx);
+      else byEmail.set(emailKey, idx);
+    }
+  });
+
+  const groups = new Map();
+  users.forEach((u, idx) => {
+    const root = find(idx);
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root).push(u);
+  });
+
+  const toKeep = [];
+  const toUpdatePrimary = [];
+  const toDelete = [];
+  const groupsWithDuplicates = [];
+
+  for (const members of groups.values()) {
+    if (members.length === 1) {
+      toKeep.push(members[0]);
+      continue;
+    }
+
+    const sorted = [...members].sort((a, b) => {
+      const diff = scoreUserRecordPriority(b) - scoreUserRecordPriority(a);
+      if (diff !== 0) return diff;
+      return String(a.id || '').localeCompare(String(b.id || ''));
+    });
+
+    const primary = { ...sorted[0] };
+    const dups = sorted.slice(1);
+    let primaryChanged = false;
+
+    for (const d of dups) {
+      const dEmail = String(d.email || '').trim();
+      const pEmail = String(primary.email || '').trim();
+      if ((!pEmail || pEmail.startsWith('support.')) && dEmail && !dEmail.startsWith('support.')) {
+        primary.email = dEmail;
+        primaryChanged = true;
+      }
+      const pSubj = normalizeText(primary.subjectKm);
+      const dSubj = normalizeText(d.subjectKm);
+      if ((!pSubj || pSubj === 'ផ្សេងៗ') && dSubj && dSubj !== 'ផ្សេងៗ') {
+        primary.subjectKm = dSubj;
+        primaryChanged = true;
+      }
+      if (!normalizeText(primary.phone) && normalizeText(d.phone)) {
+        primary.phone = d.phone;
+        primaryChanged = true;
+      }
+      if (!normalizeText(primary.nameEn) && normalizeText(d.nameEn)) {
+        primary.nameEn = d.nameEn;
+        primaryChanged = true;
+      }
+      if (!normalizeText(primary.projectTitle) && normalizeText(d.projectTitle)) {
+        primary.projectTitle = d.projectTitle;
+        primaryChanged = true;
+      }
+      toDelete.push(d);
+    }
+
+    toKeep.push(primary);
+    if (primaryChanged) toUpdatePrimary.push(primary);
+    groupsWithDuplicates.push({ primary, duplicates: dups });
+  }
+
+  return {
+    groupsWithDuplicates,
+    toKeep,
+    toUpdatePrimary,
+    toDelete,
+    removedCount: toDelete.length,
+  };
+}
+
+/**
+ * Remove redundant duplicate user records from Firestore & local cache (system_admin only).
+ */
+export async function deduplicateUsersInDb(actor) {
+  if (!actor || actor.role !== 'system_admin') {
+    throw new Error('មានតែអ្នកគ្រប់គ្រងប្រព័ន្ធ (system_admin) ប៉ុណ្ណោះដែលអាចសម្អាតគណនីជាន់គ្នាបាន។');
+  }
+
+  const users = await dbAdapter.getCollection('users', true);
+  const plan = planUserDeduplication(users);
+
+  if (plan.removedCount === 0) {
+    return {
+      removedCount: 0,
+      updatedPrimaryCount: 0,
+      remainingCount: users.length,
+      removedNames: [],
+    };
+  }
+
+  for (const primary of plan.toUpdatePrimary) {
+    await dbAdapter.saveDoc('users', primary);
+  }
+  for (const dup of plan.toDelete) {
+    await dbAdapter.deleteDoc('users', dup.id);
+  }
+
+  clearMemoryCache();
+  return {
+    removedCount: plan.removedCount,
+    updatedPrimaryCount: plan.toUpdatePrimary.length,
+    remainingCount: plan.toKeep.length,
+    removedNames: plan.toDelete.map((d) => d.nameKm || d.name || d.email || d.id),
   };
 }
