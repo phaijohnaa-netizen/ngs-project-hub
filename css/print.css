@@ -184,6 +184,33 @@
   font-weight: 700;
 }
 
+/* Report 8 narrative text */
+.report-narrative {
+  font-size: 12.5px;
+  line-height: 1.8;
+  color: #000000;
+  margin-bottom: 10px;
+}
+
+.report-narrative p {
+  margin: 0 0 6px;
+  text-indent: 32px;
+}
+
+.report-narrative-list {
+  columns: 2;
+  margin: 0 0 8px;
+  padding-left: 48px;
+}
+
+/* Report 9 section header per project type */
+.type-group-row td {
+  background: #eef2fa;
+  font-weight: 700;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
 .official-subtable-wrap {
   margin-top: 14px;
   break-inside: avoid;

@@ -4,6 +4,8 @@
  */
 
 import {
+  PROJECT_TYPES,
+  canonicalProjectType,
   EVAL_PENDING,
   EVAL_READY,
   EVAL_REJECTED,
@@ -146,6 +148,23 @@ export function buildSubjectResultRows(projects = []) {
     .sort((a, b) => b.total - a.total || a.subjectKm.localeCompare(b.subjectKm));
 }
 
+/** Projects grouped by project type: official types in their listed order, then other text, then unset. */
+export function buildProjectTypeGroups(projects = []) {
+  const unset = 'មិនទាន់កំណត់';
+  const typeOf = (p) => canonicalProjectType(p.projectType) || unset;
+  const orderOf = (type) => {
+    if (type === unset) return PROJECT_TYPES.length + 1;
+    const i = PROJECT_TYPES.indexOf(type);
+    return i === -1 ? PROJECT_TYPES.length : i;
+  };
+  return groupProjectsBy(projects, typeOf)
+    .map((list) => ({
+      projectType: typeOf(list[0]),
+      projects: [...list].sort((a, b) => (a.code || '').localeCompare(b.code || '')),
+    }))
+    .sort((a, b) => orderOf(a.projectType) - orderOf(b.projectType) || a.projectType.localeCompare(b.projectType));
+}
+
 /**
  * Compute consistent aggregate statistics used across all official reports & Excel export.
  */
@@ -274,7 +293,7 @@ function renderOfficialFooter(settings) {
 
 // ==================== OFFICIAL PRINTABLE TEMPLATES ====================
 export function getTemplateOrientation(templateId) {
-  return ['report1', 'report4', 'report5', 'report6'].includes(templateId) ? 'landscape' : 'portrait';
+  return ['report1', 'report4', 'report5', 'report6', 'report9'].includes(templateId) ? 'landscape' : 'portrait';
 }
 
 export function renderOfficialReportHtml(templateId, allProjects, users, supportAssignments, settings) {
@@ -549,6 +568,106 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
           ${totals.undecided ? `<span>មិនទាន់មានលទ្ធផល៖ <strong>${totals.undecided}</strong></span>` : ''}
         </div>
       </div>
+    `;
+  } else if (templateId === 'report8') {
+    title = 'របាយការណ៍ស្តីពីការវាយតម្លៃការងារគម្រោង';
+    const totals = agg.resultTotals;
+    const schoolName = CAMPUS_SCHOOL_NAMES[settings.campus] || CAMPUS_SCHOOL_NAMES.BT;
+    const subjectItems = agg.bySubject
+      .map((s) => `<li>${escapeHtml(s.subjectKm)} ចំនួន <strong>${s.count}</strong> គម្រោង</li>`)
+      .join('');
+    const outcomes = [
+      ['ជាប់', totals.passed],
+      ['ធ្លាក់មិនវាយតម្លៃ', totals.rejected],
+      ['ធ្លាក់វាយតម្លៃបាន', totals.failedEvaluated],
+      // Shown only when needed, so the rows always add up to the total
+      ...(totals.undecided ? [['មិនទាន់មានលទ្ធផល', totals.undecided]] : []),
+    ];
+    const rows = outcomes
+      .map(
+        ([label, count], idx) => `
+        <tr>
+          <td class="text-center">${idx + 1}</td>
+          <td>${label}</td>
+          <td class="text-center"><strong>${count}</strong></td>
+          <td></td>
+        </tr>`
+      )
+      .join('');
+
+    bodyHtml = `
+      <div class="report-narrative">
+        <p>${escapeHtml(schoolName)} បានរៀបចំការវាយតម្លៃការងារគម្រោងសម្រាប់${escapeHtml(settings.round || 'ជុំទី១')} ឆ្នាំសិក្សា ${escapeHtml(settings.academicYear || '២០២៦-២០២៧')} ដោយមានការងារគម្រោងសរុបចំនួន <strong>${totals.total}</strong> គម្រោង។</p>
+        ${subjectItems ? `
+        <p>ការងារគម្រោងបែងចែកតាមមុខវិជ្ជាចំនួន <strong>${agg.bySubject.length}</strong> ដូចខាងក្រោម៖</p>
+        <ul class="report-narrative-list">${subjectItems}</ul>` : ''}
+        <p>លទ្ធផលនៃការវាយតម្លៃត្រូវបានសង្ខេបក្នុងតារាងខាងក្រោម៖</p>
+      </div>
+
+      <table class="official-table">
+        <thead>
+          <tr>
+            <th style="width:10%;">ល.រ</th>
+            <th>លទ្ធផល</th>
+            <th style="width:18%;">ចំនួន</th>
+            <th style="width:28%;">ផ្សេងៗ</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows}
+          <tr class="grand-total-row">
+            <td colspan="2" class="text-right"><strong>សរុប</strong></td>
+            <td class="text-center"><strong>${totals.total}</strong></td>
+            <td></td>
+          </tr>
+        </tbody>
+      </table>
+    `;
+  } else if (templateId === 'report9') {
+    title = 'លទ្ធផលសរុបតាមប្រភេទប្រធានបទ';
+    let rowNum = 1;
+    const groupBodies = buildProjectTypeGroups(agg.projects)
+      .map(
+        (g) => `
+        <tbody>
+          <tr class="type-group-row">
+            <td colspan="8">ប្រភេទប្រធានបទ៖ ${escapeHtml(g.projectType)} (${g.projects.length} គម្រោង)</td>
+          </tr>
+          ${g.projects
+            .map(
+              (p) => `
+              <tr>
+                <td class="text-center">${rowNum++}</td>
+                <td class="text-center"><strong>${escapeHtml(p.code)}</strong></td>
+                <td>${escapeHtml(p.subjectKm)}</td>
+                <td>${escapeHtml(p.mentorNameKm || p.mentorNameEn)}</td>
+                <td>${escapeHtml(p.topicKm || p.topicEn || '-')}</td>
+                <td>${escapeHtml(g.projectType)}</td>
+                <td class="text-center"><strong>${p.finalScore !== null ? p.finalScore : '-'}</strong></td>
+                <td class="text-center"><strong>${escapeHtml(p.result || (p.evalStatus === EVAL_PENDING ? EVAL_PENDING : '-'))}</strong></td>
+              </tr>`
+            )
+            .join('')}
+        </tbody>`
+      )
+      .join('');
+
+    bodyHtml = `
+      <table class="official-table official-table-dense">
+        <thead>
+          <tr>
+            <th style="width:5%;">ល.រ</th>
+            <th style="width:10%;">លេខកូដ</th>
+            <th style="width:12%;">មុខវិជ្ជា</th>
+            <th style="width:14%;">ឈ្មោះគ្រូដឹកនាំ</th>
+            <th>ប្រធានបទ</th>
+            <th style="width:13%;">ប្រភេទ</th>
+            <th style="width:9%;">ពិន្ទុវាយតម្លៃ</th>
+            <th style="width:9%;">លទ្ធផល</th>
+          </tr>
+        </thead>
+        ${groupBodies || '<tbody><tr><td colspan="8" class="text-center">មិនមានទិន្នន័យ</td></tr></tbody>'}
+      </table>
     `;
   } else {
     title = 'បញ្ជីលទ្ធផល និងចំណាត់ថ្នាក់សរុបការងារគម្រោង';
