@@ -1853,8 +1853,20 @@ body {
   margin-bottom: 8px;
 }
 
-.stat-value {
+.stat-value,
+.stat-card .stat-num {
+  font-family: 'Khmer OS Muol Light', 'Moul', serif !important;
+  font-weight: 400 !important;
   font-size: 36px;
+  line-height: 1.5;
+}
+
+.muol-num {
+  font-family: 'Khmer OS Muol Light', 'Moul', serif !important;
+  font-weight: 400 !important;
+  font-size: 1.05em;
+  line-height: 1.5;
+  margin-left: 2px;
 }
 
 #projects-module-round-summary {

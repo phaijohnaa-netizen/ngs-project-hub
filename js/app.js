@@ -159,6 +159,11 @@ const VIEW_TITLES = {
 // ==================== HELPERS ====================
 const $ = (id) => document.getElementById(id);
 
+function toKhmerDigits(val) {
+  const khDigits = ['០', '១', '២', '៣', '៤', '៥', '៦', '៧', '៨', '៩'];
+  return String(val ?? '').replace(/[0-9]/g, (d) => khDigits[Number(d)]);
+}
+
 function escapeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -616,16 +621,16 @@ function renderProjectsView() {
     if (!validIds.has(id)) state.selectedProjectIds.delete(id);
   }
 
-  $('stat-total-projects').textContent = list.length;
-  $('stat-complete-projects').textContent = completeCount;
-  $('stat-incomplete-projects').textContent = list.length - completeCount;
-  $('stat-total-students').textContent = totalStudents;
+  $('stat-total-projects').textContent = toKhmerDigits(list.length);
+  $('stat-complete-projects').textContent = toKhmerDigits(completeCount);
+  $('stat-incomplete-projects').textContent = toKhmerDigits(list.length - completeCount);
+  $('stat-total-students').textContent = toKhmerDigits(totalStudents);
   const modRound = computeProjectModuleRoundSummary(list);
-  if ($('stat-mod-product')) $('stat-mod-product').textContent = `ផលិតផល (Product)៖ ${modRound.byModule['ផលិតផល'] || 0}`;
-  if ($('stat-mod-research')) $('stat-mod-research').textContent = `ស្រាវជ្រាវ (Research)៖ ${modRound.byModule['ស្រាវជ្រាវ'] || 0}`;
-  if ($('stat-mod-experiment')) $('stat-mod-experiment').textContent = `ពិសោធន៍ (Experiment)៖ ${modRound.byModule['ពិសោធន៍'] || 0}`;
-  if ($('stat-round-1')) $('stat-round-1').textContent = `ជុំទី១៖ ${modRound.byRound['ជុំទី១'] || 0}`;
-  if ($('stat-round-2')) $('stat-round-2').textContent = `ជុំទី២៖ ${modRound.byRound['ជុំទី២'] || 0}`;
+  if ($('stat-mod-product')) $('stat-mod-product').innerHTML = `ផលិតផល (Product)៖ <span class="muol-num">${toKhmerDigits(modRound.byModule['ផលិតផល'] || 0)}</span>`;
+  if ($('stat-mod-research')) $('stat-mod-research').innerHTML = `ស្រាវជ្រាវ (Research)៖ <span class="muol-num">${toKhmerDigits(modRound.byModule['ស្រាវជ្រាវ'] || 0)}</span>`;
+  if ($('stat-mod-experiment')) $('stat-mod-experiment').innerHTML = `ពិសោធន៍ (Experiment)៖ <span class="muol-num">${toKhmerDigits(modRound.byModule['ពិសោធន៍'] || 0)}</span>`;
+  if ($('stat-round-1')) $('stat-round-1').innerHTML = `ជុំទី១៖ <span class="muol-num">${toKhmerDigits(modRound.byRound['ជុំទី១'] || 0)}</span>`;
+  if ($('stat-round-2')) $('stat-round-2').innerHTML = `ជុំទី២៖ <span class="muol-num">${toKhmerDigits(modRound.byRound['ជុំទី២'] || 0)}</span>`;
   $('th-select-all')?.classList.toggle('hidden', !canBulk);
 
   const tbody = $('projects-tbody');
@@ -1347,10 +1352,10 @@ function renderScoringView() {
   const passCount = visible.filter((p) => p.result === 'ជាប់').length;
   const failCount = visible.filter((p) => p.result === 'ធ្លាក់').length;
 
-  $('score-stat-total').textContent = visible.length;
-  $('score-stat-done').textContent = doneCount;
-  $('score-stat-pass').textContent = passCount;
-  $('score-stat-fail').textContent = failCount;
+  $('score-stat-total').textContent = toKhmerDigits(visible.length);
+  $('score-stat-done').textContent = toKhmerDigits(doneCount);
+  $('score-stat-pass').textContent = toKhmerDigits(passCount);
+  $('score-stat-fail').textContent = toKhmerDigits(failCount);
 
   const tbody = $('scoring-tbody');
   if (visible.length === 0) {
