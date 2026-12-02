@@ -420,4 +420,53 @@
     break-after: avoid !important;
     page-break-after: avoid !important;
   }
+
+  /* A long topic must move its whole row to the next page, never split it */
+  .official-table tbody tr,
+  .official-table td {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* No trailing blank / overflow pages after the summary and signature footer */
+  html,
+  body,
+  #app-shell,
+  .app-shell,
+  .main-wrapper,
+  .main-content,
+  #view-reports,
+  .report-preview-stage,
+  .official-paper {
+    height: auto !important;
+    min-height: 0 !important;
+  }
+
+  .report-preview-stage,
+  .official-paper {
+    padding-bottom: 0 !important;
+    margin-bottom: 0 !important;
+  }
+
+  .official-paper > :last-child {
+    margin-bottom: 0 !important;
+    padding-bottom: 0 !important;
+  }
+
+  /* Keep the signature footer together with the summary above it */
+  .report-summary-box {
+    margin-bottom: 0 !important;
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
+
+  .official-doc-footer {
+    margin-top: 12px !important;
+    break-before: avoid !important;
+    page-break-before: avoid !important;
+  }
+
+  .official-doc-footer .sig-space {
+    height: 48px !important;
+  }
 }
