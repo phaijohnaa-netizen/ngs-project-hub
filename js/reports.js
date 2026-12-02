@@ -244,14 +244,14 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
       <table class="official-table">
         <thead>
           <tr>
-            <th style="width:42px;">ល.រ</th>
-            <th style="width:92px;">លេខកូដសម្គាល់</th>
-            <th style="width:110px;">មុខវិជ្ជា</th>
-            <th style="width:120px;">ឈ្មោះគ្រូដឹកនាំ</th>
+            <th style="width:5%;">ល.រ</th>
+            <th style="width:11%;">លេខកូដសម្គាល់</th>
+            <th style="width:11%;">មុខវិជ្ជា</th>
+            <th style="width:12%;">ឈ្មោះគ្រូដឹកនាំ</th>
             <th>ប្រធានបទ</th>
-            <th style="width:120px;">ការងារគម្រោង</th>
-            <th style="width:125px;">គណៈកម្មការវាយតម្លៃទី១</th>
-            <th style="width:125px;">គណៈកម្មការវាយតម្លៃទី២</th>
+            <th style="width:11%;">ការងារគម្រោង</th>
+            <th style="width:13%;">គណៈកម្មការវាយតម្លៃទី១</th>
+            <th style="width:13%;">គណៈកម្មការវាយតម្លៃទី២</th>
           </tr>
         </thead>
         <tbody>
@@ -264,9 +264,9 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
         <table class="official-table official-table-compact">
           <thead>
             <tr>
-              <th style="width:50px;">ល.រ</th>
+              <th style="width:10%;">ល.រ</th>
               <th>ឈ្មោះគណៈកម្មការ</th>
-              <th style="width:120px;">ចំនួនក្លឹប</th>
+              <th style="width:22%;">ចំនួនក្លឹប</th>
             </tr>
           </thead>
           <tbody>
@@ -339,9 +339,9 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
       <table class="official-table">
         <thead>
           <tr>
-            <th style="width:60px;">ល.រ</th>
+            <th style="width:10%;">ល.រ</th>
             <th>ប្រភេទការងារគម្រោង(មុខវិជ្ជា)</th>
-            <th style="width:140px;">ចំនួនក្លឹប</th>
+            <th style="width:22%;">ចំនួនក្លឹប</th>
           </tr>
         </thead>
         <tbody>
@@ -384,19 +384,19 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
       <table class="official-table official-table-dense">
         <thead>
           <tr>
-            <th style="width:36px;">ល.រ</th>
-            <th style="width:76px;">លេខកូដ</th>
-            <th style="width:92px;">មុខវិជ្ជា</th>
-            <th style="width:100px;">គ្រូដឹកនាំ</th>
+            <th style="width:4%;">ល.រ</th>
+            <th style="width:8%;">លេខកូដ</th>
+            <th style="width:9%;">មុខវិជ្ជា</th>
+            <th style="width:10%;">គ្រូដឹកនាំ</th>
             <th>ប្រធានបទ</th>
-            <th style="width:92px;">ប្រភេទ</th>
-            <th style="width:52px;">សិស្ស</th>
-            <th style="width:56px;">ពិន្ទុទី១</th>
-            <th style="width:56px;">ពិន្ទុទី២</th>
-            <th style="width:56px;">ដកពិន្ទុ</th>
-            <th style="width:62px;">ពិន្ទុសរុប</th>
-            <th style="width:68px;">លទ្ធផល</th>
-            <th style="width:64px;">ចំណាត់ថ្នាក់</th>
+            <th style="width:8%;">ប្រភេទ</th>
+            <th style="width:5%;">សិស្ស</th>
+            <th style="width:6%;">ពិន្ទុទី១</th>
+            <th style="width:6%;">ពិន្ទុទី២</th>
+            <th style="width:6%;">ដកពិន្ទុ</th>
+            <th style="width:6%;">ពិន្ទុសរុប</th>
+            <th style="width:6%;">លទ្ធផល</th>
+            <th style="width:7%;">ចំណាត់ថ្នាក់</th>
           </tr>
         </thead>
         <tbody>

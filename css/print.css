@@ -115,7 +115,7 @@
   margin-top: 2px;
 }
 
-/* Official Tables — strict fit inside A4 width so right border is never clipped */
+/* Official Tables (screen preview; print overrides are in @media print below) */
 .official-table {
   width: 100%;
   max-width: 100%;
@@ -260,8 +260,10 @@
 
 /* ==================== PRINT MEDIA RULES ==================== */
 @media print {
+  /* Default page; js/app.js overrides the orientation per report before printing */
   @page {
-    margin: 10mm 11mm;
+    size: A4;
+    margin: 10mm 10mm;
   }
 
   html,
@@ -309,6 +311,7 @@
   }
 
   #app-shell,
+  .app-shell,
   .main-wrapper,
   .main-content,
   #view-reports {
@@ -316,48 +319,105 @@
     margin: 0 !important;
     padding: 0 !important;
     width: 100% !important;
-    max-width: 100% !important;
+    max-width: none !important;
+    min-height: 0 !important;
     overflow: visible !important;
     box-shadow: none !important;
     border: none !important;
+  }
+
+  /* No clipping / scroll wrappers around tables or reports */
+  .report-preview-stage,
+  .official-paper,
+  .official-subtable-wrap,
+  .table-responsive,
+  .table-card,
+  .preview-table-wrap {
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    overflow: visible !important;
   }
 
   .report-preview-stage {
     background: #ffffff !important;
     padding: 0 !important;
     margin: 0 !important;
-    width: 100% !important;
-    overflow: visible !important;
+    border-radius: 0 !important;
   }
 
   .official-paper {
-    width: 100% !important;
-    max-width: 100% !important;
-    min-height: auto !important;
+    min-height: 0 !important;
     padding: 0 1px !important;
     margin: 0 !important;
     box-sizing: border-box !important;
-    overflow: visible !important;
     box-shadow: none !important;
     border: none !important;
+    border-radius: 0 !important;
   }
 
-  .official-table {
+  .official-paper,
+  .official-paper * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Tables auto-fit the printable width in both Portrait and Landscape */
+  .official-table,
+  .official-table-compact {
     width: 100% !important;
-    max-width: 100% !important;
-    table-layout: fixed !important;
+    max-width: none !important;
+    table-layout: auto !important;
     border-collapse: collapse !important;
     box-sizing: border-box !important;
+    font-size: 10pt !important;
+    line-height: 1.5 !important;
   }
 
+  .official-table th,
+  .official-table td {
+    padding: 4px 6px !important;
+    white-space: normal;
+    word-wrap: break-word !important;
+    overflow-wrap: anywhere !important;
+  }
+
+  .official-table-dense {
+    font-size: 9.5pt !important;
+  }
+
+  .official-table-dense th,
+  .official-table-dense td {
+    padding: 4px 3px !important;
+  }
+
+  /* Pagination: repeat headers, never slice rows / summaries / signatures */
   .official-table thead {
     display: table-header-group !important;
   }
 
-  .official-table tr,
+  thead,
+  tr,
   .official-table tbody.committee-group-tbody,
-  .official-table tbody.grand-total-tbody {
+  .official-table tbody.grand-total-tbody,
+  .official-subtable-wrap,
+  .signature-block,
+  .official-doc-footer,
+  .report-summary,
+  .report-summary-box {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
+  }
+
+  /* Keep headings with the content that follows them */
+  h1,
+  h2,
+  h3,
+  h4,
+  .official-doc-header,
+  .official-report-title-block,
+  .official-subtable-title {
+    break-after: avoid !important;
+    page-break-after: avoid !important;
   }
 }

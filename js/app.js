@@ -2433,7 +2433,7 @@ function bindEvents() {
       styleEl.id = 'dynamic-page-orientation';
       document.head.appendChild(styleEl);
     }
-    styleEl.textContent = `@media print { @page { size: A4 ${orientation}; margin: 12mm; } }`;
+    styleEl.textContent = `@media print { @page { size: A4 ${orientation}; margin: 10mm 10mm; } }`;
     window.print();
   });
 
@@ -2801,7 +2801,7 @@ function bindMentorReportEvents() {
       styleEl.id = 'dynamic-page-orientation';
       document.head.appendChild(styleEl);
     }
-    styleEl.textContent = '@media print { @page { size: A4 portrait; margin: 12mm; } }';
+    styleEl.textContent = '@media print { @page { size: A4 portrait; margin: 10mm 10mm; } }';
     document.body.classList.add('printing-mentor-report');
     const cleanup = () => document.body.classList.remove('printing-mentor-report');
     window.addEventListener('afterprint', cleanup, { once: true });
