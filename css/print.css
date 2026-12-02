@@ -1,0 +1,350 @@
+/* =========================================================
+   NGS Project Hub — Official Khmer A4 Report Styles & @media print
+   - Official titles use Moul / Khmer OS Muol Light
+   - Table content & body use Battambang / Khmer OS Battambang
+   - Prevents right-border clipping, centers Support Committee column,
+     keeps committee groups intact across pages, and repeats thead.
+   ========================================================= */
+
+.official-moul {
+  font-family: 'Khmer OS Muol Light', 'Moul', serif !important;
+  font-weight: 400 !important;
+}
+
+.report-preview-stage {
+  background: #e2e8f0;
+  padding: 20px;
+  border-radius: 12px;
+  overflow-x: auto;
+}
+
+.official-paper {
+  background: #ffffff;
+  color: #000000;
+  margin: 0 auto;
+  padding: 24px 26px;
+  box-sizing: border-box;
+  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.12);
+  border-radius: 4px;
+  font-family: 'Battambang', 'Khmer OS Battambang', sans-serif;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.paper-portrait {
+  width: 210mm;
+  max-width: 100%;
+  min-height: 270mm;
+}
+
+.paper-landscape {
+  width: 297mm;
+  max-width: 100%;
+  min-height: 195mm;
+}
+
+/* Official Header */
+.official-doc-header {
+  margin-bottom: 14px;
+}
+
+.official-kingdom {
+  text-align: center;
+  margin-bottom: 6px;
+}
+
+.kingdom-title {
+  font-size: 15px;
+  color: #000000;
+}
+
+.motto-title {
+  font-size: 13.5px;
+  color: #000000;
+}
+
+.motto-ornament {
+  font-size: 11px;
+  letter-spacing: 4px;
+  color: #1e3a8a;
+  margin-top: 2px;
+}
+
+.official-org-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.official-org-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.official-org-text {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #000000;
+}
+
+.report-header-logo {
+  width: 54px;
+  height: 54px;
+  object-fit: cover;
+  border-radius: 50%;
+  border: 1px solid #cbd5e1;
+}
+
+.official-report-title-block {
+  text-align: center;
+  margin: 10px 0 14px;
+}
+
+.report-main-title {
+  font-size: 14.5px;
+  color: #000000;
+}
+
+.report-sub-meta {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #1e293b;
+  margin-top: 2px;
+}
+
+/* Official Tables — strict fit inside A4 width so right border is never clipped */
+.official-table {
+  width: 100%;
+  max-width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  box-sizing: border-box;
+  font-size: 12px;
+  margin-bottom: 14px;
+}
+
+.official-table-dense {
+  font-size: 11px;
+}
+
+.official-table thead {
+  display: table-header-group;
+}
+
+.official-table tr {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.official-table tbody.committee-group-tbody,
+.official-table tbody.grand-total-tbody {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.official-table th,
+.official-table td {
+  border: 1px solid #1e293b;
+  padding: 5px 6px;
+  vertical-align: middle;
+  color: #000000;
+  box-sizing: border-box;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+
+.official-table th {
+  background: #e8eef8;
+  font-weight: 700;
+  text-align: center;
+}
+
+.official-table .text-center,
+.official-table .col-center,
+.official-table .support-committee-col {
+  text-align: center;
+  vertical-align: middle;
+}
+
+.official-table .text-right {
+  text-align: right;
+}
+
+.official-table .group-cell {
+  background: #fafafa;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.grand-total-row td {
+  background: #eef2fa;
+  font-weight: 700;
+}
+
+.official-subtable-wrap {
+  margin-top: 14px;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.official-subtable-title {
+  font-weight: 700;
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+
+.official-table-compact {
+  max-width: 480px;
+}
+
+/* Report 4 Summary Block */
+.report-summary-box {
+  border: 1px solid #1e293b;
+  background: #f8fafc;
+  padding: 10px 12px;
+  font-size: 12px;
+  margin-bottom: 14px;
+  box-sizing: border-box;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.report-summary-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 6px;
+}
+
+.report-type-breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.report-type-pill {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  padding: 1px 7px;
+  font-size: 11.5px;
+}
+
+/* Official 2-Column Signature Footer */
+.official-doc-footer {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+  margin-top: 22px;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.sig-col {
+  text-align: center;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.sig-space {
+  height: 56px;
+}
+
+.sig-name {
+  font-weight: 700;
+}
+
+/* ==================== PRINT MEDIA RULES ==================== */
+@media print {
+  @page {
+    margin: 10mm 11mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Hide all application chrome, sidebars, navbars, banners, modals, toasts & non-report views */
+  .login-screen,
+  .topbar,
+  .sidebar,
+  .sidebar-backdrop,
+  .lock-banner,
+  .info-banner,
+  .page-header-bar,
+  .modal,
+  .toast-container,
+  .no-print,
+  #view-projects,
+  #view-users,
+  #view-settings,
+  #view-importer,
+  #view-committee,
+  #view-scoring {
+    display: none !important;
+  }
+
+  #app-shell,
+  .main-wrapper,
+  .main-content,
+  #view-reports {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: visible !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  .report-preview-stage {
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    overflow: visible !important;
+  }
+
+  .official-paper {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-height: auto !important;
+    padding: 0 1px !important;
+    margin: 0 !important;
+    box-sizing: border-box !important;
+    overflow: visible !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  .official-table {
+    width: 100% !important;
+    max-width: 100% !important;
+    table-layout: fixed !important;
+    border-collapse: collapse !important;
+    box-sizing: border-box !important;
+  }
+
+  .official-table thead {
+    display: table-header-group !important;
+  }
+
+  .official-table tr,
+  .official-table tbody.committee-group-tbody,
+  .official-table tbody.grand-total-tbody {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+}

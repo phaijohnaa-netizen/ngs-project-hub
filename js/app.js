@@ -1,0 +1,2033 @@
+/**
+ * NGS Project Hub — Main Application Controller
+ * Step 1 (Auth, RBAC, Projects, Lock System, Excel Import) +
+ * Step 2 (Evaluator Auto-Assign, Support Committee, Scoring Workspace)
+ */
+
+import {
+  CAMPUSES,
+  EVAL_STATUSES,
+  PROJECT_TYPES,
+  ROLES,
+  SHORTLIST_STATUSES,
+  SUBJECTS,
+  getSubjectEn,
+  isEligibleForEvaluation,
+} from './constants.js';
+import {
+  dbAdapter,
+  isUsingDemoMode,
+  migrateLocalDataToFirebase,
+  resetDemoStorage,
+  setOfflineModeForced,
+} from './firebase-config.js';
+import {
+  canAddProject,
+  canBulkManageProjects,
+  canDeleteProject,
+  canEditEvalStatus,
+  canEditProject,
+  canEditSettings,
+  canImportExcel,
+  canManageCommittee,
+  canManageProjects,
+  canManageSystem,
+  canManageUsers,
+  canMigrateToCloud,
+  canResetData,
+  canScoreProject,
+  canViewAllScoring,
+  canViewSettings,
+  canViewUsers,
+  deleteUser,
+  formatUserRoleTitleBadge,
+  getCurrentUser,
+  getUserEvaluatorSlot,
+  isAdmin,
+  isMentor,
+  isRegistrationLocked,
+  listUsers,
+  login,
+  loginOfflineDemo,
+  logout,
+  resetUserPassword,
+  saveUser,
+} from './auth.js';
+import {
+  RESET_CONFIRM_PHRASE,
+  bulkApproveCompleteProjects,
+  bulkUpdateSelectedProjects,
+  deleteProject,
+  evaluateCompleteness,
+  executeDataCleanup,
+  generateProjectCode,
+  listProjectsForUser,
+  normalizeProjectRecord,
+  previewDataCleanup,
+  saveProject,
+  updateProjectEvalStatus,
+} from './projects.js';
+import {
+  commitExcelImport,
+  downloadSampleExcelTemplate,
+  parseOfficialExcel,
+} from './importer.js';
+import {
+  applyBTSupportCommitteePreset,
+  assignSupportCommittee,
+  autoBalanceSupportCommittee,
+  buildSupportSummaryGroups,
+  computeEvaluatorWorkload,
+  getAllowedEvaluatorsForSlot,
+  groupMentorsForSupport,
+  manualSwapEvaluator,
+  runAutoAssignEvaluators,
+} from './evaluators.js';
+import {
+  getScoringProgress,
+  getScoringProjectsForUser,
+  recalculateProjectScoreFields,
+  recalculateRanksByRound,
+  submitProjectScore,
+} from './scoring.js';
+import {
+  exportFullExcelWorkbook,
+  getTemplateOrientation,
+  loadReportSettings,
+  renderOfficialReportHtml,
+  saveReportSettings,
+} from './reports.js';
+import { formatKhmerDate, getTodayIsoDate } from './khmer-date.js';
+
+// ==================== APP STATE ====================
+const state = {
+  user: null,
+  users: [],
+  projects: [], // visible projects for current user in Step 1 Projects view
+  allProjects: [], // full list (normalized + ranked)
+  supportAssignments: [],
+  settings: null,
+  activeView: 'projects',
+  committeeTab: 'evaluators',
+  activeReportTemplate: 'report1',
+  reportSettings: loadReportSettings(),
+  selectedProjectIds: new Set(),
+  selectedEvaluatorIds: new Set(),
+  selectedSupportIds: new Set(),
+  importPreview: null,
+};
+
+const VIEW_TITLES = {
+  projects: 'បញ្ជីគម្រោង (Projects)',
+  users: 'គ្រប់គ្រងគណនីគ្រូដឹកនាំ (Users)',
+  settings: 'ការកំណត់បើក / បិទការចុះឈ្មោះ (Lock System)',
+  importer: 'នាំចូលទិន្នន័យ Excel (Official Importer)',
+  committee: 'ចាត់តាំងគណៈកម្មការវាយតម្លៃ និងគាំទ្រ (Committee)',
+  scoring: 'វាយតម្លៃ និងដាក់ពិន្ទុគម្រោង (Scoring Workspace)',
+  reports: 'បោះពុម្ពរបាយការណ៍ផ្លូវការ PDF & Export Excel',
+};
+
+// ==================== HELPERS ====================
+const $ = (id) => document.getElementById(id);
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function showToast(message, type = 'info') {
+  const container = $('toast-container');
+  const el = document.createElement('div');
+  el.className = `toast toast-${type}`;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => el.remove(), 3800);
+}
+
+function openModal(id) {
+  $(id)?.classList.remove('hidden');
+}
+
+function closeModal(id) {
+  $(id)?.classList.add('hidden');
+}
+
+function formatDateTime(iso) {
+  if (!iso) return 'មិនមានកំណត់';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('km-KH', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function getEvalStatusBadgeClass(status) {
+  if (status === 'វាយតម្លៃបាន') return 'badge-success';
+  if (status === 'វាយតម្លៃដក២០ពិន្ទុ') return 'badge-warning';
+  if (status === 'មិនអាចវាយតម្លៃបាន') return 'badge-danger';
+  return 'badge-muted';
+}
+
+// ==================== POPULATE STATIC DROPDOWNS ====================
+function populateDropdowns() {
+  const campusOpts = CAMPUSES.map((c) => `<option value="${c.code}">${escapeHtml(c.nameKm)}</option>`).join('');
+  $('filter-campus').innerHTML = `<option value="">សាខាទាំងអស់ (Campus)</option>${campusOpts}`;
+  $('user-filter-campus').innerHTML = `<option value="">សាខាទាំងអស់</option>${campusOpts}`;
+  $('proj-campus').innerHTML = campusOpts;
+  $('usr-campus').innerHTML = campusOpts;
+  $('import-campus').innerHTML = campusOpts;
+
+  const subjectOpts = SUBJECTS.map(
+    (s) => `<option value="${escapeHtml(s.km)}">${escapeHtml(s.km)} (${escapeHtml(s.code)})</option>`
+  ).join('');
+  $('filter-subject').innerHTML = `<option value="">មុខវិជ្ជាទាំងអស់ (Subject)</option>${subjectOpts}`;
+  $('proj-subject-km').innerHTML = `<option value="">-- ជ្រើសរើសមុខវិជ្ជា --</option>${subjectOpts}`;
+  $('usr-subject').innerHTML = `<option value="">-- ជ្រើសរើសមុខវិជ្ជា --</option>${subjectOpts}`;
+
+  const typeOpts = PROJECT_TYPES.map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
+  $('filter-type').innerHTML = `<option value="">ប្រភេទគម្រោងទាំងអស់</option>${typeOpts}`;
+  $('proj-type').innerHTML = `<option value="">-- ជ្រើសរើសប្រភេទគម្រោង --</option>${typeOpts}`;
+
+  $('proj-shortlist').innerHTML = SHORTLIST_STATUSES.map(
+    (s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`
+  ).join('');
+
+  $('proj-eval-status').innerHTML = EVAL_STATUSES.map(
+    (s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`
+  ).join('');
+}
+
+// ==================== AUTH & SHELL INIT ====================
+function updateModeBadges() {
+  const demo = isUsingDemoMode();
+  const label = demo ? 'Local Offline Mode (localStorage)' : 'Firebase Cloud (ngs-project-hub)';
+  $('login-mode-badge').textContent = label;
+  $('storage-mode-pill').textContent = demo ? 'Local Offline Mode' : 'Firebase Live';
+  $('reset-demo-btn')?.classList.toggle('hidden', !demo || !canManageSystem(state.user));
+  $('migrate-cloud-btn')?.classList.toggle('hidden', !canMigrateToCloud(state.user));
+}
+
+async function enterApp(user) {
+  state.user = user;
+  $('login-screen').classList.add('hidden');
+  $('app-shell').classList.remove('hidden');
+
+  $('sidebar-user-avatar').textContent = (user.nameEn || user.nameKm || 'U')[0].toUpperCase();
+  $('sidebar-user-name').textContent = user.nameKm || user.nameEn;
+  $('sidebar-user-role').textContent = formatUserRoleTitleBadge(user);
+
+  // Role-based sidebar visibility
+  $('nav-users').classList.toggle('hidden', !canViewUsers(user));
+  $('nav-settings').classList.toggle('hidden', !canViewSettings(user));
+  $('nav-importer').classList.toggle('hidden', !canImportExcel(user));
+  $('nav-committee').classList.toggle('hidden', !canManageCommittee(user));
+  $('nav-scoring').classList.remove('hidden'); // All roles can access Scoring Workspace (scoped by role)
+  $('nav-reports').classList.toggle('hidden', !canManageCommittee(user));
+
+  updateModeBadges();
+  await loadAllData(false);
+  switchView('projects');
+}
+
+function exitApp() {
+  state.user = null;
+  $('app-shell').classList.add('hidden');
+  $('login-screen').classList.remove('hidden');
+  $('login-error').classList.add('hidden');
+  $('login-form').reset();
+}
+
+async function loadAllData(forceRefresh = false) {
+  try {
+    if (forceRefresh) {
+      await dbAdapter.refreshAll();
+    }
+    const [settings, rawAllProjects, visibleProjects, users, supportAssignments] = await Promise.all([
+      dbAdapter.getSettings(false),
+      dbAdapter.getCollection('projects', false),
+      listProjectsForUser(state.user, false),
+      canViewUsers(state.user) ? listUsers(false) : Promise.resolve([]),
+      canManageCommittee(state.user) ? dbAdapter.getCollection('support', false) : Promise.resolve([]),
+    ]);
+
+    state.settings = settings;
+    state.allProjects = recalculateRanksByRound(rawAllProjects.map(normalizeProjectRecord));
+    state.projects = visibleProjects.map(normalizeProjectRecord);
+    state.users = users;
+    state.supportAssignments = supportAssignments;
+
+    // Default evaluator & support pools to all users on first load
+    if (state.users.length > 0 && state.selectedEvaluatorIds.size === 0) {
+      state.users.forEach((u) => state.selectedEvaluatorIds.add(u.id));
+    }
+    if (state.users.length > 0 && state.selectedSupportIds.size === 0) {
+      state.users.slice(0, 3).forEach((u) => state.selectedSupportIds.add(u.id));
+    }
+
+    renderLockBanner();
+    renderProjectsView();
+    if (canViewUsers(state.user)) renderUsersView();
+    if (canViewSettings(state.user)) renderSettingsView();
+    if (canManageCommittee(state.user)) {
+      renderCommitteeView();
+      renderReportsView();
+    }
+    renderScoringView();
+
+    if (forceRefresh) {
+      showToast('បានធ្វើបច្ចុប្បន្នភាពទិន្នន័យរួចរាល់!', 'success');
+    }
+  } catch (err) {
+    showToast(err.message || 'មានបញ្ហាក្នុងការទាញទិន្នន័យ', 'danger');
+  }
+}
+
+// ==================== NAVIGATION & COLLAPSIBLE SIDEBAR ====================
+const SIDEBAR_PREF_KEY = 'ngs_hub_sidebar_collapsed_v1';
+const MOBILE_BREAKPOINT = 900;
+
+function isMobileViewport() {
+  return window.innerWidth <= MOBILE_BREAKPOINT;
+}
+
+function applyDesktopSidebarPreference() {
+  const collapsed = localStorage.getItem(SIDEBAR_PREF_KEY) === 'true';
+  $('app-shell').classList.toggle('sidebar-collapsed', collapsed);
+  updateSidebarAria();
+}
+
+function updateSidebarAria() {
+  const toggleBtn = $('open-sidebar-btn');
+  if (!toggleBtn) return;
+  const isOpen = isMobileViewport()
+    ? $('sidebar').classList.contains('open')
+    : !$('app-shell').classList.contains('sidebar-collapsed');
+  toggleBtn.setAttribute('aria-expanded', String(isOpen));
+}
+
+function openMobileSidebar() {
+  $('sidebar').classList.add('open');
+  $('sidebar-backdrop').classList.add('visible');
+  updateSidebarAria();
+}
+
+function closeMobileSidebar() {
+  $('sidebar').classList.remove('open');
+  $('sidebar-backdrop').classList.remove('visible');
+  updateSidebarAria();
+}
+
+function toggleSidebar() {
+  if (isMobileViewport()) {
+    const isOpen = $('sidebar').classList.contains('open');
+    if (isOpen) closeMobileSidebar();
+    else openMobileSidebar();
+  } else {
+    const shell = $('app-shell');
+    const nextCollapsed = !shell.classList.contains('sidebar-collapsed');
+    shell.classList.toggle('sidebar-collapsed', nextCollapsed);
+    localStorage.setItem(SIDEBAR_PREF_KEY, String(nextCollapsed));
+    updateSidebarAria();
+  }
+}
+
+function collapseSidebar() {
+  if (isMobileViewport()) {
+    closeMobileSidebar();
+  } else {
+    $('app-shell').classList.add('sidebar-collapsed');
+    localStorage.setItem(SIDEBAR_PREF_KEY, 'true');
+    updateSidebarAria();
+  }
+}
+
+function switchView(viewName) {
+  state.activeView = viewName;
+  document.querySelectorAll('.view-section').forEach((sec) => sec.classList.add('hidden'));
+  $(`view-${viewName}`)?.classList.remove('hidden');
+
+  document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.view === viewName);
+  });
+
+  $('page-title').textContent = VIEW_TITLES[viewName] || 'NGS Project Hub';
+  if (viewName === 'committee' && canManageCommittee(state.user)) renderCommitteeView();
+  if (viewName === 'scoring') renderScoringView();
+  if (viewName === 'reports' && canManageCommittee(state.user)) renderReportsView();
+
+  if (isMobileViewport()) {
+    closeMobileSidebar();
+  }
+}
+
+// ==================== LOCK BANNER & ENFORCEMENT ====================
+function renderLockBanner() {
+  const locked = isRegistrationLocked(state.settings);
+  const lockBanner = $('lock-banner');
+  const openBar = $('open-deadline-bar');
+
+  if (locked) {
+    lockBanner.classList.remove('hidden');
+    openBar.classList.add('hidden');
+    const reason = !state.settings?.isOpen
+      ? ' — ប្រធានគម្រោងបានបិទការចុះឈ្មោះបណ្តោះអាសន្ន។'
+      : ` — ផុតកំណត់ថ្ងៃទី ${formatDateTime(state.settings.deadline)}។`;
+    const roleHint = isMentor(state.user) ? ' (គ្រូដឹកនាំអាចមើលបានតែប៉ុណ្ណោះ - Read-Only)' : ' (Admin នៅតែអាចកែប្រែបាន)';
+    $('lock-banner-detail').textContent = `${reason}${roleHint}`;
+  } else {
+    lockBanner.classList.add('hidden');
+    if (state.settings?.deadline) {
+      openBar.classList.remove('hidden');
+      $('open-deadline-detail').textContent = ` — ផុតកំណត់ថ្ងៃទី ${formatDateTime(state.settings.deadline)}`;
+    } else {
+      openBar.classList.add('hidden');
+    }
+  }
+
+  const addBtn = $('add-project-btn');
+  const allowed = canAddProject(state.user, state.settings);
+  addBtn.classList.toggle('hidden', !allowed);
+  addBtn.disabled = !allowed;
+
+  const canBulk = canBulkManageProjects(state.user);
+  $('bulk-approve-eval-btn').classList.toggle('hidden', !canEditEvalStatus(state.user));
+  $('open-cleanup-modal-btn')?.classList.toggle('hidden', !canResetData(state.user));
+  $('th-select-all')?.classList.toggle('hidden', !canBulk);
+  if (!canBulk) {
+    state.selectedProjectIds.clear();
+    $('projects-bulk-bar')?.classList.add('hidden');
+  }
+}
+
+// ==================== VIEW 1: PROJECTS ====================
+function getFilteredProjects() {
+  const q = $('filter-search').value.trim().toLowerCase();
+  const round = $('filter-round').value;
+  const campus = $('filter-campus').value;
+  const subject = $('filter-subject').value;
+  const type = $('filter-type').value;
+  const comp = $('filter-completeness').value;
+
+  return state.projects.filter((p) => {
+    if (round && p.round !== round) return false;
+    if (campus && p.campus !== campus) return false;
+    if (subject && p.subjectKm !== subject) return false;
+    if (type && p.projectType !== type) return false;
+    if (comp === 'complete' && !p.isComplete) return false;
+    if (comp === 'incomplete' && p.isComplete) return false;
+
+    if (q) {
+      const studentNames = (p.students || []).map((s) => `${s.nameKm} ${s.nameEn}`).join(' ');
+      const haystack = `${p.code} ${p.topicKm} ${p.topicEn} ${p.mentorNameKm} ${p.mentorNameEn} ${p.subjectKm} ${studentNames}`.toLowerCase();
+      if (!haystack.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function updateProjectsBulkBar() {
+  const canBulk = canBulkManageProjects(state.user);
+  const bar = $('projects-bulk-bar');
+  if (!bar) return;
+  if (!canBulk || state.selectedProjectIds.size === 0) {
+    bar.classList.add('hidden');
+  } else {
+    bar.classList.remove('hidden');
+    $('bulk-selected-count').textContent = `បានជ្រើសរើស៖ ${state.selectedProjectIds.size} គម្រោង`;
+  }
+  const visibleList = getFilteredProjects();
+  const selectAllCb = $('projects-select-all');
+  if (selectAllCb) {
+    selectAllCb.checked = visibleList.length > 0 && visibleList.every((p) => state.selectedProjectIds.has(p.id));
+  }
+}
+
+function renderProjectsView() {
+  const list = getFilteredProjects();
+  const completeCount = list.filter((p) => p.isComplete).length;
+  const totalStudents = list.reduce((sum, p) => sum + (p.students?.length || 0), 0);
+  const canBulk = canBulkManageProjects(state.user);
+
+  // Drop stale selected IDs that no longer exist
+  const validIds = new Set(state.projects.map((p) => p.id));
+  for (const id of Array.from(state.selectedProjectIds)) {
+    if (!validIds.has(id)) state.selectedProjectIds.delete(id);
+  }
+
+  $('stat-total-projects').textContent = list.length;
+  $('stat-complete-projects').textContent = completeCount;
+  $('stat-incomplete-projects').textContent = list.length - completeCount;
+  $('stat-total-students').textContent = totalStudents;
+  $('th-select-all')?.classList.toggle('hidden', !canBulk);
+
+  const tbody = $('projects-tbody');
+  if (list.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="${canBulk ? 10 : 9}" class="empty-cell">មិនមានគម្រោងត្រូវនឹងលក្ខខណ្ឌស្វែងរកទេ។</td></tr>`;
+    updateProjectsBulkBar();
+    return;
+  }
+
+  const allowEvalStatusEdit = canEditEvalStatus(state.user);
+
+  tbody.innerHTML = list
+    .map((p) => {
+      const canEdit = canEditProject(state.user, p, state.settings);
+      const canDel = canDeleteProject(state.user, p, state.settings);
+      const studentPreview = (p.students || [])
+        .map((s) => escapeHtml(s.nameKm || s.nameEn))
+        .slice(0, 2)
+        .join(', ');
+      const extraCount = (p.students?.length || 0) > 2 ? ` +${p.students.length - 2}` : '';
+
+      const compBadge = p.isComplete
+        ? `<span class="badge badge-success">ពេញលេញ</span>`
+        : `<span class="badge badge-warning">មិនទាន់ពេញលេញ</span>`;
+
+      const evalControl = allowEvalStatusEdit
+        ? `<select class="input-control inline-select proj-eval-status-select" data-id="${p.id}">
+            ${EVAL_STATUSES.map(
+              (st) => `<option value="${escapeHtml(st)}" ${p.evalStatus === st ? 'selected' : ''}>${escapeHtml(st)}</option>`
+            ).join('')}
+          </select>`
+        : `<span class="badge ${getEvalStatusBadgeClass(p.evalStatus)}">${escapeHtml(p.evalStatus)}</span>`;
+
+      const selectCell = canBulk
+        ? `<td style="text-align:center;"><input type="checkbox" class="proj-row-checkbox" data-id="${p.id}" ${state.selectedProjectIds.has(p.id) ? 'checked' : ''} /></td>`
+        : '';
+
+      return `
+        <tr>
+          ${selectCell}
+          <td><span class="code-chip">${escapeHtml(p.code)}</span></td>
+          <td>
+            <span class="badge badge-info">${escapeHtml(p.campus)}</span>
+            <div class="topic-en">${escapeHtml(p.round || 'ជុំទី១')}</div>
+          </td>
+          <td>
+            <div>${escapeHtml(p.subjectKm)}</div>
+            <div class="topic-en">${escapeHtml(p.subjectEn)}</div>
+          </td>
+          <td>
+            <div class="topic-km">${escapeHtml(p.topicKm || '-')}</div>
+            <div class="topic-en">${escapeHtml(p.topicEn || '')}</div>
+          </td>
+          <td>${escapeHtml(p.projectType || '-')}</td>
+          <td>
+            <div>${escapeHtml(p.mentorNameKm || '-')}</div>
+            <div class="topic-en">${escapeHtml(p.mentorNameEn || '')}</div>
+          </td>
+          <td>
+            <strong>${p.students?.length || 0} នាក់</strong>
+            <div class="topic-en">${studentPreview}${extraCount}</div>
+          </td>
+          <td>
+            <div style="display:flex;flex-direction:column;gap:5px;align-items:flex-start;">
+              ${evalControl}
+              ${compBadge}
+            </div>
+          </td>
+          <td>
+            <div class="action-btns">
+              <button class="btn btn-ghost btn-sm" data-action="view-project" data-id="${p.id}" title="មើលលម្អិត">👁</button>
+              ${canEdit ? `<button class="btn btn-ghost btn-sm" data-action="edit-project" data-id="${p.id}" title="កែប្រែ">✏️</button>` : ''}
+              ${canDel ? `<button class="btn btn-ghost btn-sm text-danger" data-action="delete-project" data-id="${p.id}" title="លុប">🗑</button>` : ''}
+            </div>
+          </td>
+        </tr>
+      `;
+    })
+    .join('');
+  updateProjectsBulkBar();
+}
+
+// ==================== PROJECT FORM MODAL ====================
+function createStudentRowHtml(student = {}, idx = 0) {
+  return `
+    <div class="student-row-card" data-student-row>
+      <div class="student-row-top">
+        <span>សិស្សទី ${idx + 1}</span>
+        ${idx > 0 ? `<button type="button" class="btn btn-ghost btn-sm text-danger remove-student-btn">លុប</button>` : ''}
+      </div>
+      <div class="form-grid-4">
+        <input type="text" class="input-control st-name-km" placeholder="ឈ្មោះសិស្ស (ខ្មែរ)" value="${escapeHtml(student.nameKm || '')}" />
+        <input type="text" class="input-control st-name-en" placeholder="Student Name (EN)" value="${escapeHtml(student.nameEn || '')}" />
+        <select class="input-control st-gender">
+          <option value="ប្រុស" ${student.gender === 'ប្រុស' ? 'selected' : ''}>ប្រុស</option>
+          <option value="ស្រី" ${student.gender === 'ស្រី' ? 'selected' : ''}>ស្រី</option>
+        </select>
+        <input type="text" class="input-control st-class" placeholder="ថ្នាក់ (ឧ. 11A)" value="${escapeHtml(student.className || '')}" />
+      </div>
+    </div>
+  `;
+}
+
+function collectStudentsFromForm() {
+  const rows = document.querySelectorAll('#students-container [data-student-row]');
+  return Array.from(rows).map((row) => ({
+    nameKm: row.querySelector('.st-name-km').value.trim(),
+    nameEn: row.querySelector('.st-name-en').value.trim(),
+    gender: row.querySelector('.st-gender').value,
+    className: row.querySelector('.st-class').value.trim(),
+  }));
+}
+
+function refreshStudentRowLabelsAndPreview() {
+  const rows = document.querySelectorAll('#students-container [data-student-row]');
+  rows.forEach((row, i) => {
+    const label = row.querySelector('.student-row-top span');
+    if (label) label.textContent = `សិស្សទី ${i + 1}`;
+  });
+  $('add-student-row-btn').disabled = rows.length >= 4;
+
+  const students = collectStudentsFromForm();
+  const filledCount = students.filter((s) => s.nameKm || s.nameEn).length;
+  $('proj-student-count-label').textContent = `${filledCount} នាក់`;
+
+  const draft = {
+    subjectKm: $('proj-subject-km').value,
+    topicKm: $('proj-topic-km').value,
+    topicEn: $('proj-topic-en').value,
+    projectType: $('proj-type').value,
+    students,
+  };
+  const { isComplete, missingFields } = evaluateCompleteness(draft);
+  const bar = $('proj-completeness-preview');
+  if (isComplete) {
+    bar.className = 'completeness-bar badge-success';
+    bar.textContent = '✓ ព័ត៌មានគម្រោងពេញលេញ (Complete)';
+  } else {
+    bar.className = 'completeness-bar badge-warning';
+    bar.textContent = `⚠ មិនទាន់ពេញលេញ — នៅខ្វះ៖ ${missingFields.join(', ')}`;
+  }
+}
+
+function refreshAutoCode() {
+  const subjectKm = $('proj-subject-km').value;
+  const mentorNameEn = $('proj-mentor-en').value;
+  const projId = $('proj-id').value || null;
+  if (!subjectKm) return;
+  $('proj-code').value = generateProjectCode(subjectKm, mentorNameEn, state.allProjects, projId);
+}
+
+function openProjectModal(project = null) {
+  const isEdit = Boolean(project);
+  $('project-modal-title').textContent = isEdit ? `កែប្រែគម្រោង (${project.code})` : 'ចុះឈ្មោះគម្រោងថ្មី';
+  $('project-form').reset();
+  $('proj-id').value = project?.id || '';
+
+  const mentorWrap = $('admin-mentor-select-wrap');
+  if (isAdmin(state.user)) {
+    mentorWrap.classList.remove('hidden');
+    const mentorOpts = state.users
+      .map(
+        (u) =>
+          `<option value="${u.id}">${escapeHtml(u.nameKm)} (${escapeHtml(u.nameEn)}) — ${escapeHtml(u.campus)}</option>`
+      )
+      .join('');
+    $('proj-mentor-select').innerHTML = `<option value="">-- ជ្រើសរើសដើម្បីបំពេញស្វ័យប្រវត្តិ --</option>${mentorOpts}`;
+    $('proj-mentor-select').value = project?.mentorId || '';
+  } else {
+    mentorWrap.classList.add('hidden');
+  }
+
+  $('proj-campus').value = project?.campus || state.user.campus || 'BT';
+  $('proj-round').value = project?.round || 'ជុំទី១';
+  $('proj-subject-km').value = project?.subjectKm || (isMentor(state.user) ? state.user.subjectKm || '' : '');
+  $('proj-subject-en').value = project?.subjectEn || getSubjectEn($('proj-subject-km').value);
+  $('proj-type').value = project?.projectType || '';
+  $('proj-shortlist').value = project?.shortList || 'រង់ចាំពិនិត្យ';
+  $('proj-shortlist').disabled = !isAdmin(state.user);
+  $('proj-eval-status').value = project?.evalStatus || 'រង់ចាំពិនិត្យ';
+  $('proj-eval-status').disabled = !canEditEvalStatus(state.user);
+
+  if (project) {
+    $('proj-mentor-km').value = project.mentorNameKm || '';
+    $('proj-mentor-en').value = project.mentorNameEn || '';
+    $('proj-mentor-gender').value = project.mentorGender || 'ប្រុស';
+    $('proj-mentor-phone').value = project.mentorPhone || '';
+  } else if (isMentor(state.user)) {
+    $('proj-mentor-km').value = state.user.nameKm || '';
+    $('proj-mentor-en').value = state.user.nameEn || '';
+    $('proj-mentor-gender').value = state.user.gender || 'ប្រុស';
+    $('proj-mentor-phone').value = state.user.phone || '';
+  }
+
+  $('proj-topic-km').value = project?.topicKm || '';
+  $('proj-topic-en').value = project?.topicEn || '';
+  $('proj-report-link').value = project?.reportLink || '';
+
+  if (project?.code) {
+    $('proj-code').value = project.code;
+  } else {
+    refreshAutoCode();
+  }
+
+  const students = project?.students?.length ? project.students : [{}];
+  $('students-container').innerHTML = students.map((st, idx) => createStudentRowHtml(st, idx)).join('');
+  refreshStudentRowLabelsAndPreview();
+  openModal('project-modal');
+}
+
+function openProjectDetailModal(project) {
+  $('detail-modal-title').textContent = `គម្រោង ${project.code} — ${project.campus} (${project.round || 'ជុំទី១'})`;
+  const studentsRows = (project.students || [])
+    .map(
+      (s, i) => `
+      <tr>
+        <td>${i + 1}</td>
+        <td>${escapeHtml(s.nameKm)}</td>
+        <td>${escapeHtml(s.nameEn)}</td>
+        <td>${escapeHtml(s.gender)}</td>
+        <td>${escapeHtml(s.className)}</td>
+      </tr>`
+    )
+    .join('');
+
+  $('project-detail-body').innerHTML = `
+    <div class="detail-grid">
+      <div class="detail-item"><div class="detail-label">កូដគម្រោង / សាខា / ជុំ</div><div class="detail-value">${escapeHtml(project.code)} (${escapeHtml(project.campus)}) • ${escapeHtml(project.round || 'ជុំទី១')}</div></div>
+      <div class="detail-item"><div class="detail-label">មុខវិជ្ជា</div><div class="detail-value">${escapeHtml(project.subjectKm)} — ${escapeHtml(project.subjectEn)}</div></div>
+      <div class="detail-item"><div class="detail-label">ប្រធានបទ (ខ្មែរ)</div><div class="detail-value">${escapeHtml(project.topicKm || '-')}</div></div>
+      <div class="detail-item"><div class="detail-label">Project Topic (EN)</div><div class="detail-value">${escapeHtml(project.topicEn || '-')}</div></div>
+      <div class="detail-item"><div class="detail-label">ប្រភេទគម្រោង</div><div class="detail-value">${escapeHtml(project.projectType || '-')}</div></div>
+      <div class="detail-item"><div class="detail-label">គ្រូដឹកនាំ</div><div class="detail-value">${escapeHtml(project.mentorNameKm)} (${escapeHtml(project.mentorNameEn)}) • ${escapeHtml(project.mentorPhone || '-')}</div></div>
+      <div class="detail-item"><div class="detail-label">ការងារគម្រោង / ស្ថានភាព</div><div class="detail-value">${escapeHtml(project.evalStatus)} • ${project.isComplete ? 'ពេញលេញ' : 'មិនទាន់ពេញលេញ'}</div></div>
+      <div class="detail-item"><div class="detail-label">តំណភ្ជាប់របាយការណ៍</div><div class="detail-value">${project.reportLink ? `<a href="${escapeHtml(project.reportLink)}" target="_blank" rel="noopener">បើកតំណភ្ជាប់ ↗</a>` : 'មិនទាន់មាន'}</div></div>
+    </div>
+    <h4 style="margin-bottom:8px;">បញ្ជីសិស្សចូលរួម (${project.students?.length || 0} នាក់)</h4>
+    <div class="table-responsive">
+      <table class="data-table">
+        <thead><tr><th>#</th><th>ឈ្មោះ (ខ្មែរ)</th><th>Name (EN)</th><th>ភេទ</th><th>ថ្នាក់</th></tr></thead>
+        <tbody>${studentsRows || '<tr><td colspan="5" class="empty-cell">គ្មានសិស្ស</td></tr>'}</tbody>
+      </table>
+    </div>
+  `;
+  openModal('project-detail-modal');
+}
+
+function showDuplicateModal(conflicts) {
+  $('duplicate-list').innerHTML = conflicts
+    .map(
+      (c) => `
+      <div class="duplicate-item">
+        <div><strong>សិស្សទី ${c.studentIndex}: ${escapeHtml(c.enteredName)}</strong></div>
+        <div>មានឈ្មោះរួចហើយក្នុងគម្រោង <strong>${escapeHtml(c.existingProjectCode)}</strong> — ${escapeHtml(c.existingProjectTopic)}</div>
+        <div class="small text-muted">គ្រូដឹកនាំ៖ ${escapeHtml(c.existingMentorName)}</div>
+      </div>`
+    )
+    .join('');
+  openModal('duplicate-modal');
+}
+
+// ==================== VIEW 2: USERS MANAGEMENT ====================
+function renderUsersView() {
+  const q = $('user-filter-search').value.trim().toLowerCase();
+  const role = $('user-filter-role').value;
+  const campus = $('user-filter-campus').value;
+  const canEdit = canManageUsers(state.user);
+
+  $('add-user-btn').classList.toggle('hidden', !canEdit);
+
+  const filtered = state.users.filter((u) => {
+    if (role && u.role !== role) return false;
+    if (campus && u.campus !== campus) return false;
+    if (q) {
+      const hay = `${u.nameKm} ${u.nameEn} ${u.email} ${u.phone} ${u.subjectKm}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const tbody = $('users-tbody');
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="8" class="empty-cell">មិនមានគណនីទេ។</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = filtered
+    .map((u) => {
+      const roleMeta = ROLES[u.role] || ROLES.mentor;
+      const titleHtml = u.projectTitle ? `<div class="topic-en">${escapeHtml(u.projectTitle)}</div>` : '';
+      const canDeleteTarget = canEdit && u.id !== state.user.id && u.role !== 'system_admin';
+      return `
+        <tr>
+          <td>
+            <div class="topic-km">${escapeHtml(u.nameKm)}</div>
+            <div class="topic-en">${escapeHtml(u.nameEn)}</div>
+          </td>
+          <td>${escapeHtml(u.gender || '-')}</td>
+          <td>${escapeHtml(u.email)}</td>
+          <td>${escapeHtml(u.phone || '-')}</td>
+          <td>${escapeHtml(u.subjectKm || '-')}</td>
+          <td><span class="badge badge-info">${escapeHtml(u.campus || '-')}</span></td>
+          <td>
+            <span class="badge ${roleMeta.badgeClass}">${escapeHtml(roleMeta.labelKm)}</span>
+            ${titleHtml}
+          </td>
+          <td>
+            ${
+              canEdit
+                ? `<div class="action-btns">
+                    <button class="btn btn-ghost btn-sm" data-action="edit-user" data-id="${u.id}" title="កែប្រែ">✏️</button>
+                    <button class="btn btn-ghost btn-sm" data-action="reset-pass" data-id="${u.id}" title="កំណត់ពាក្យសម្ងាត់ឡើងវិញ">🔑</button>
+                    ${canDeleteTarget ? `<button class="btn btn-ghost btn-sm text-danger" data-action="delete-user" data-id="${u.id}" title="លុប">🗑</button>` : ''}
+                  </div>`
+                : '<span class="text-muted small">Read-Only</span>'
+            }
+          </td>
+        </tr>
+      `;
+    })
+    .join('');
+}
+
+function openUserModal(user = null) {
+  $('user-modal-title').textContent = user ? 'កែប្រែគណនីអ្នកប្រើប្រាស់' : 'បន្ថែមគណនីថ្មី';
+  $('user-form').reset();
+  $('usr-id').value = user?.id || '';
+  $('usr-name-km').value = user?.nameKm || '';
+  $('usr-name-en').value = user?.nameEn || '';
+  $('usr-email').value = user?.email || '';
+  $('usr-password').value = '';
+  $('usr-gender').value = user?.gender || 'ប្រុស';
+  $('usr-phone').value = user?.phone || '';
+  $('usr-campus').value = user?.campus || 'BT';
+  $('usr-subject').value = user?.subjectKm || '';
+  $('usr-role').value = user?.role || 'mentor';
+  if ($('usr-project-title')) $('usr-project-title').value = user?.projectTitle || '';
+  openModal('user-modal');
+}
+
+// ==================== VIEW 3: SETTINGS & LOCK ====================
+function renderSettingsView() {
+  const editable = canEditSettings(state.user);
+  const s = state.settings || { isOpen: true, deadline: '' };
+
+  $('setting-is-open').checked = Boolean(s.isOpen);
+  $('setting-is-open').disabled = !editable;
+  $('setting-deadline').value = s.deadline || '';
+  $('setting-deadline').disabled = !editable;
+  $('settings-actions').classList.toggle('hidden', !editable);
+  $('migrate-cloud-btn')?.classList.toggle('hidden', !canMigrateToCloud(state.user));
+  $('reset-demo-btn')?.classList.toggle('hidden', !isUsingDemoMode() || !canManageSystem(state.user));
+
+  updateSettingsStatusPreview();
+}
+
+function updateSettingsStatusPreview() {
+  const tempSettings = {
+    isOpen: $('setting-is-open').checked,
+    deadline: $('setting-deadline').value,
+  };
+  const locked = isRegistrationLocked(tempSettings);
+  const box = $('setting-status-preview');
+  if (locked) {
+    box.className = 'setting-status-preview badge-danger';
+    box.textContent = '🔒 ស្ថានភាពបច្ចុប្បន្ន៖ ការចុះឈ្មោះត្រូវបានបិទ (គ្រូដឹកនាំមិនអាចបន្ថែម ឬកែប្រែគម្រោងបានទេ)';
+  } else {
+    box.className = 'setting-status-preview badge-success';
+    box.textContent = '🔓 ស្ថានភាពបច្ចុប្បន្ន៖ ការចុះឈ្មោះកំពុងបើក (គ្រូដឹកនាំអាចចុះឈ្មោះ និងកែប្រែគម្រោងបាន)';
+  }
+}
+
+// ==================== VIEW 4: EXCEL IMPORTER ====================
+function renderImportPreview(preview) {
+  state.importPreview = preview;
+  $('import-preview-area').classList.remove('hidden');
+  $('imp-stat-projects').textContent = preview.stats.totalProjects;
+  $('imp-stat-mentors').textContent = `${preview.stats.uniqueMentors} (+${preview.stats.newMentorsCount} ថ្មី)`;
+  $('imp-stat-duplicates').textContent = preview.stats.duplicateRowsCount;
+  $('imp-stat-sheet').textContent = preview.sheetName;
+
+  const warnBox = $('import-duplicate-warning');
+  if (preview.stats.duplicateRowsCount > 0) {
+    warnBox.classList.remove('hidden');
+    warnBox.textContent = `⚠️ រកឃើញ ${preview.stats.duplicateRowsCount} គម្រោងដែលមានឈ្មោះសិស្សស្ទួន។ អ្នកអាចធីក "រំលងជួរដែលមានសិស្សស្ទួន" ដើម្បីនាំចូលតែគម្រោងដែលគ្មានបញ្ហា។`;
+  } else {
+    warnBox.classList.add('hidden');
+  }
+
+  $('import-preview-tbody').innerHTML = preview.rows
+    .map((r, i) => {
+      const dupHtml =
+        r.duplicates.length > 0
+          ? `<span class="badge badge-danger">សិស្សស្ទួន (${r.duplicates.map((d) => escapeHtml(d.enteredName)).join(', ')})</span>`
+          : r.isComplete
+          ? `<span class="badge badge-success">រួចរាល់</span>`
+          : `<span class="badge badge-warning">មិនទាន់ពេញលេញ</span>`;
+
+      return `
+        <tr>
+          <td>${i + 1}</td>
+          <td><span class="code-chip">${escapeHtml(r.code)}</span></td>
+          <td>${escapeHtml(r.subjectKm)}</td>
+          <td>${escapeHtml(r.mentorNameKm || r.mentorNameEn)}</td>
+          <td>${escapeHtml(r.topicKm || r.topicEn || '-')}</td>
+          <td>${r.studentCount} នាក់</td>
+          <td>${dupHtml}</td>
+        </tr>
+      `;
+    })
+    .join('');
+}
+
+// ==================== VIEW 5: COMMITTEE ASSIGNMENT (STEP 2) ====================
+function renderCommitteeView() {
+  const round = $('committee-round').value || 'ជុំទី១';
+  $('committee-tab-evaluators').classList.toggle('hidden', state.committeeTab !== 'evaluators');
+  $('committee-tab-support').classList.toggle('hidden', state.committeeTab !== 'support');
+  document.querySelectorAll('.subtab-btn[data-committee-tab]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.committeeTab === state.committeeTab);
+  });
+
+  renderEvaluatorCommitteeTab(round);
+  renderSupportCommitteeTab(round);
+}
+
+function renderEvaluatorCommitteeTab(round) {
+  const roundProjects = state.allProjects.filter((p) => p.round === round);
+  const eligibleProjects = roundProjects.filter((p) => isEligibleForEvaluation(p.evalStatus));
+
+  $('eval-pool-count').textContent = `គណៈកម្មការ៖ ${state.selectedEvaluatorIds.size} នាក់`;
+  $('eval-eligible-count').textContent = `គម្រោងអាចវាយតម្លៃបាន៖ ${eligibleProjects.length}`;
+
+  // Evaluator Pool checkboxes
+  $('evaluator-pool-grid').innerHTML = state.users
+    .map(
+      (u) => `
+      <label class="pool-chip">
+        <input type="checkbox" class="eval-pool-checkbox" value="${u.id}" ${state.selectedEvaluatorIds.has(u.id) ? 'checked' : ''} />
+        <div>
+          <strong>${escapeHtml(u.nameKm)}</strong>
+          <span class="pool-chip-meta">${escapeHtml(u.subjectKm || '-')} • ${escapeHtml(ROLES[u.role]?.labelKm || u.role)}</span>
+        </div>
+      </label>`
+    )
+    .join('');
+
+  // Official 8-Column Assignment Table
+  const tbody = $('committee-projects-tbody');
+  if (roundProjects.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="8" class="empty-cell">មិនមានគម្រោងនៅក្នុង ${escapeHtml(round)} ទេ។</td></tr>`;
+  } else {
+    tbody.innerHTML = roundProjects
+      .map((p, idx) => {
+        const eligible = isEligibleForEvaluation(p.evalStatus);
+        const allowed1 = getAllowedEvaluatorsForSlot(p, 1, state.users);
+        const allowed2 = getAllowedEvaluatorsForSlot(p, 2, state.users);
+
+        const buildEvalSelect = (slot, currentId, allowedList) => {
+          if (!eligible) return `<span class="text-muted small">មិនទាន់អនុម័ត</span>`;
+          return `
+            <select class="input-control inline-select manual-eval-select" data-id="${p.id}" data-slot="${slot}">
+              <option value="">-- ជ្រើសរើស គ.ក ទី${slot === 1 ? '១' : '២'} --</option>
+              ${allowedList
+                .map(
+                  (ev) =>
+                    `<option value="${ev.id}" ${currentId === ev.id ? 'selected' : ''}>${escapeHtml(ev.nameKm)} (${escapeHtml(ev.subjectKm || '-')})</option>`
+                )
+                .join('')}
+            </select>`;
+        };
+
+        return `
+          <tr>
+            <td>${idx + 1}</td>
+            <td><span class="code-chip">${escapeHtml(p.code)}</span></td>
+            <td>${escapeHtml(p.subjectKm)}</td>
+            <td>${escapeHtml(p.mentorNameKm)}</td>
+            <td>
+              <div class="topic-km">${escapeHtml(p.topicKm || '-')}</div>
+              <div class="topic-en">${escapeHtml(p.topicEn || '')}</div>
+            </td>
+            <td>
+              <select class="input-control inline-select committee-eval-status-select" data-id="${p.id}">
+                ${EVAL_STATUSES.map(
+                  (st) => `<option value="${escapeHtml(st)}" ${p.evalStatus === st ? 'selected' : ''}>${escapeHtml(st)}</option>`
+                ).join('')}
+              </select>
+            </td>
+            <td>${buildEvalSelect(1, p.evaluator1Id, allowed1)}</td>
+            <td>${buildEvalSelect(2, p.evaluator2Id, allowed2)}</td>
+          </tr>
+        `;
+      })
+      .join('');
+  }
+
+  // Workload Summary Panel
+  const workload = computeEvaluatorWorkload(state.allProjects, state.users, round);
+  const wTbody = $('workload-summary-tbody');
+  if (workload.length === 0) {
+    wTbody.innerHTML = `<tr><td colspan="6" class="empty-cell">មិនទាន់មានការចាត់តាំងគណៈកម្មការវាយតម្លៃទេ។ សូមចុច "⚡ ចាត់តាំងស្វ័យប្រវត្តិ"។</td></tr>`;
+  } else {
+    wTbody.innerHTML = workload
+      .map(
+        (w, i) => `
+        <tr>
+          <td>${i + 1}</td>
+          <td><strong>${escapeHtml(w.nameKm)}</strong> <span class="topic-en">${escapeHtml(w.nameEn)}</span></td>
+          <td>${escapeHtml(w.subjectKm)}</td>
+          <td>${w.eval1Count}</td>
+          <td>${w.eval2Count}</td>
+          <td><span class="badge badge-primary">${w.totalClubs} ក្លឹប</span></td>
+        </tr>`
+      )
+      .join('');
+  }
+}
+
+function renderSupportCommitteeTab(round) {
+  // Support pool checkboxes
+  $('support-pool-grid').innerHTML = state.users
+    .map(
+      (u) => `
+      <label class="pool-chip">
+        <input type="checkbox" class="support-pool-checkbox" value="${u.id}" ${state.selectedSupportIds.has(u.id) ? 'checked' : ''} />
+        <div>
+          <strong>${escapeHtml(u.nameKm)}</strong>
+          <span class="pool-chip-meta">${escapeHtml(u.subjectKm || '-')}</span>
+        </div>
+      </label>`
+    )
+    .join('');
+
+  const mentorRows = groupMentorsForSupport(state.allProjects, state.supportAssignments, round);
+
+  // Mentor assignment table
+  const assignTbody = $('support-assign-tbody');
+  if (mentorRows.length === 0) {
+    assignTbody.innerHTML = `<tr><td colspan="5" class="empty-cell">មិនមានគ្រូដឹកនាំក្នុង ${escapeHtml(round)} ទេ។</td></tr>`;
+  } else {
+    assignTbody.innerHTML = mentorRows
+      .map(
+        (m, idx) => `
+        <tr>
+          <td>${idx + 1}</td>
+          <td><strong>${escapeHtml(m.mentorNameKm)}</strong></td>
+          <td>${escapeHtml(m.subjectKm)}</td>
+          <td><span class="badge badge-info">${m.clubCount} ក្លឹប</span></td>
+          <td>
+            <select class="input-control inline-select support-member-select" data-mentor-id="${escapeHtml(m.mentorId)}">
+              <option value="">-- ជ្រើសរើសគណៈកម្មការជួយគាំទ្រ --</option>
+              ${state.users
+                .map(
+                  (u) =>
+                    `<option value="${u.id}" ${m.supportCommitteeId === u.id ? 'selected' : ''}>${escapeHtml(u.nameKm)} (${escapeHtml(u.subjectKm || '-')})</option>`
+                )
+                .join('')}
+            </select>
+          </td>
+        </tr>`
+      )
+      .join('');
+  }
+
+  // Official 6-column grouped summary table
+  const groups = buildSupportSummaryGroups(mentorRows);
+  const sumTbody = $('support-summary-tbody');
+  if (groups.length === 0) {
+    sumTbody.innerHTML = `<tr><td colspan="6" class="empty-cell">មិនទាន់មានទិន្នន័យសង្ខេបទេ។</td></tr>`;
+  } else {
+    let rowIdx = 1;
+    sumTbody.innerHTML = groups
+      .map((g) =>
+        g.mentors
+          .map(
+            (m, i) => `
+            <tr>
+              <td>${rowIdx++}</td>
+              <td>${escapeHtml(m.mentorNameKm)}</td>
+              <td>${escapeHtml(m.subjectKm)}</td>
+              <td style="text-align:center;">${m.clubCount}</td>
+              ${i === 0 ? `<td rowspan="${g.mentors.length}" class="group-total-cell">${g.totalClubs}</td>` : ''}
+              ${i === 0 ? `<td rowspan="${g.mentors.length}" class="group-support-cell">${escapeHtml(g.supportCommitteeName)}</td>` : ''}
+            </tr>`
+          )
+          .join('')
+      )
+      .join('');
+  }
+}
+
+// ==================== VIEW 6: SCORING WORKSPACE (STEP 2) ====================
+function renderScoringView() {
+  const round = $('scoring-round').value || 'ជុំទី១';
+  const q = $('scoring-search').value.trim().toLowerCase();
+
+  const banner = $('scoring-role-banner');
+  if (canViewAllScoring(state.user)) {
+    banner.innerHTML = `<strong>👁 ទិដ្ឋភាពអ្នកគ្រប់គ្រង៖</strong> អ្នកអាចតាមដានវឌ្ឍនភាពការដាក់ពិន្ទុ (0/2, 1/2, 2/2) និងចំណាត់ថ្នាក់ទាំងអស់ក្នុង <strong>${escapeHtml(round)}</strong>។`;
+  } else {
+    banner.innerHTML = `<strong>📝 គម្រោងដែលអ្នកត្រូវវាយតម្លៃ៖</strong> បង្ហាញតែគម្រោងដែលអ្នកត្រូវបានចាត់តាំងជា <strong>គណៈកម្មការវាយតម្លៃទី១</strong> ឬ <strong>ទី២</strong> ប៉ុណ្ណោះ (មិនបង្ហាញគម្រោងដែលអ្នកដឹកនាំឡើយ)។`;
+  }
+
+  const visible = getScoringProjectsForUser(state.allProjects, state.user, round).filter((p) => {
+    if (!q) return true;
+    const hay = `${p.code} ${p.topicKm} ${p.topicEn} ${p.subjectKm} ${p.evaluator1Name} ${p.evaluator2Name}`.toLowerCase();
+    return hay.includes(q);
+  });
+
+  const doneCount = visible.filter((p) => getScoringProgress(p).isComplete).length;
+  const passCount = visible.filter((p) => p.result === 'ជាប់').length;
+  const failCount = visible.filter((p) => p.result === 'ធ្លាក់').length;
+
+  $('score-stat-total').textContent = visible.length;
+  $('score-stat-done').textContent = doneCount;
+  $('score-stat-pass').textContent = passCount;
+  $('score-stat-fail').textContent = failCount;
+
+  const tbody = $('scoring-tbody');
+  if (visible.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="11" class="empty-cell">មិនទាន់មានគម្រោងត្រូវវាយតម្លៃក្នុង ${escapeHtml(round)} ទេ។</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = visible
+    .map((p) => {
+      const prog = getScoringProgress(p);
+      const progClass = prog.scoredCount === 2 ? 'badge-success' : prog.scoredCount === 1 ? 'badge-warning' : 'badge-muted';
+      const userSlot = getUserEvaluatorSlot(state.user, p);
+      const allowedScore = canScoreProject(state.user, p);
+
+      const rankHtml =
+        p.rank !== null
+          ? `<span class="rank-badge ${p.rank <= 3 ? 'rank-top' : ''}">#${p.rank}</span>`
+          : '<span class="text-muted">-</span>';
+
+      const penaltyTag =
+        p.evalStatus === 'វាយតម្លៃដក២០ពិន្ទុ'
+          ? `<span class="badge badge-danger">-20 ពិន្ទុ</span>`
+          : `<span class="badge ${getEvalStatusBadgeClass(p.evalStatus)}">${escapeHtml(p.evalStatus)}</span>`;
+
+      const scoreAvgHtml =
+        p.finalScore !== null
+          ? `<div><strong>${p.finalScore}</strong> <span class="topic-en">(មធ្យម ${p.rawAverage}${p.penalty ? ` - ${p.penalty}` : ''})</span></div>`
+          : '<span class="text-muted">-</span>';
+
+      const resultHtml =
+        p.result === 'ជាប់'
+          ? `<span class="badge badge-success">ជាប់</span>`
+          : p.result === 'ធ្លាក់'
+          ? `<span class="badge badge-danger">ធ្លាក់</span>`
+          : '<span class="text-muted">រង់ចាំ</span>';
+
+      const slotBadge = userSlot ? `<div class="topic-en">អ្នកជា គ.ក ទី${userSlot === 1 ? '១' : '២'}</div>` : '';
+
+      return `
+        <tr>
+          <td>${rankHtml}</td>
+          <td><span class="code-chip">${escapeHtml(p.code)}</span></td>
+          <td>${escapeHtml(p.subjectKm)}</td>
+          <td>
+            <div class="topic-km">${escapeHtml(p.topicKm || '-')}</div>
+            <div class="topic-en">${escapeHtml(p.topicEn || '')}</div>
+          </td>
+          <td>${penaltyTag}</td>
+          <td><span class="badge ${progClass}">${prog.label}</span></td>
+          <td>
+            <div><strong>${p.score1 !== null ? p.score1 : '-'}</strong></div>
+            <div class="topic-en">${escapeHtml(p.evaluator1Name || 'មិនទាន់ចាត់តាំង')}</div>
+          </td>
+          <td>
+            <div><strong>${p.score2 !== null ? p.score2 : '-'}</strong></div>
+            <div class="topic-en">${escapeHtml(p.evaluator2Name || 'មិនទាន់ចាត់តាំង')}</div>
+          </td>
+          <td>${scoreAvgHtml}</td>
+          <td>${resultHtml}</td>
+          <td>
+            ${
+              allowedScore
+                ? `<button class="btn btn-primary btn-sm" data-action="open-scoring" data-id="${p.id}">ដាក់ពិន្ទុ</button>${slotBadge}`
+                : `<span class="text-muted small">គ្រូដឹកនាំខ្លួនឯង</span>`
+            }
+          </td>
+        </tr>
+      `;
+    })
+    .join('');
+}
+
+let activeScoringProject = null;
+
+function updateScoringLivePreview() {
+  if (!activeScoringProject) return;
+  const slot = Number($('score-slot-select').value);
+  const rawVal = $('score-input-value').value;
+  const num = rawVal === '' ? null : Number(rawVal);
+
+  const draft = {
+    ...activeScoringProject,
+    score1: slot === 1 ? (Number.isNaN(num) ? null : num) : activeScoringProject.score1,
+    score2: slot === 2 ? (Number.isNaN(num) ? null : num) : activeScoringProject.score2,
+  };
+  const calc = recalculateProjectScoreFields(draft);
+  const box = $('score-live-preview');
+
+  if (calc.finalScore === null) {
+    box.className = 'completeness-bar badge-info';
+    box.textContent = 'បញ្ចូលពិន្ទុ (0–100) ដើម្បីមើលការគណនាពិន្ទុចុងក្រោយ និងលទ្ធផល ជាប់ / ធ្លាក់។';
+    return;
+  }
+
+  const penaltyText = calc.penalty > 0 ? ` − ${calc.penalty} (ដកពិន្ទុ)` : '';
+  box.className = `completeness-bar ${calc.result === 'ជាប់' ? 'badge-success' : 'badge-danger'}`;
+  box.textContent = `ការគណនាស្វ័យប្រវត្តិ៖ មធ្យមភាគ ${calc.rawAverage}${penaltyText} = ពិន្ទុចុងក្រោយ ${calc.finalScore} → លទ្ធផល៖ ${calc.result}`;
+}
+
+function openScoringModal(project) {
+  activeScoringProject = project;
+  $('scoring-modal-title').textContent = `ដាក់ពិន្ទុគម្រោង ${project.code}`;
+  $('score-proj-id').value = project.id;
+
+  // Show -20 penalty alert if applicable
+  $('score-penalty-alert').classList.toggle('hidden', project.evalStatus !== 'វាយតម្លៃដក២០ពិន្ទុ');
+
+  $('scoring-project-summary').innerHTML = `
+    <div class="detail-item"><div class="detail-label">កូដគម្រោង / មុខវិជ្ជា</div><div class="detail-value">${escapeHtml(project.code)} • ${escapeHtml(project.subjectKm)}</div></div>
+    <div class="detail-item"><div class="detail-label">Link របាយការណ៍</div><div class="detail-value">${project.reportLink ? `<a href="${escapeHtml(project.reportLink)}" target="_blank" rel="noopener">បើកឯកសាររបាយការណ៍ ↗</a>` : 'មិនទាន់មាន Link'}</div></div>
+    <div class="detail-item"><div class="detail-label">ប្រធានបទ (ខ្មែរ)</div><div class="detail-value">${escapeHtml(project.topicKm || '-')}</div></div>
+    <div class="detail-item"><div class="detail-label">Project Topic (EN)</div><div class="detail-value">${escapeHtml(project.topicEn || '-')}</div></div>
+  `;
+
+  $('scoring-students-list').innerHTML = (project.students || []).length
+    ? project.students
+        .map(
+          (s, i) =>
+            `<span class="badge badge-info">${i + 1}. ${escapeHtml(s.nameKm || s.nameEn)} (${escapeHtml(s.className || '-')})</span>`
+        )
+        .join('')
+    : '<span class="text-muted">គ្មានឈ្មោះសិស្ស</span>';
+
+  const userSlot = getUserEvaluatorSlot(state.user, project);
+  const slotSelect = $('score-slot-select');
+
+  if (userSlot) {
+    slotSelect.value = String(userSlot);
+    slotSelect.disabled = true;
+  } else {
+    slotSelect.disabled = false;
+    slotSelect.value = project.score1 === null ? '1' : '2';
+  }
+
+  const syncSlotInputs = () => {
+    const s = Number(slotSelect.value);
+    $('score-input-value').value = s === 1 ? (project.score1 ?? '') : (project.score2 ?? '');
+    $('score-comment-input').value = s === 1 ? (project.comment1 || '') : (project.comment2 || '');
+    updateScoringLivePreview();
+  };
+
+  slotSelect.onchange = syncSlotInputs;
+  syncSlotInputs();
+  openModal('scoring-modal');
+}
+
+// ==================== EVENT LISTENERS ====================
+function bindEvents() {
+  // Login form (Firebase Auth in Cloud Mode, or Local Offline Mode) & fallback button
+  $('login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errBox = $('login-error');
+    errBox.classList.add('hidden');
+    try {
+      setOfflineModeForced(false);
+      const user = await login($('login-email').value, $('login-password').value);
+      await enterApp(user);
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.classList.remove('hidden');
+    }
+  });
+
+  $('offline-mode-btn')?.addEventListener('click', async () => {
+    const errBox = $('login-error');
+    errBox.classList.add('hidden');
+    try {
+      const user = await loginOfflineDemo('phaijohnaa@gmail.com', 'admin123');
+      await enterApp(user);
+      showToast('បានចូលប្រើក្នុង Local Offline Mode (ផៃ ចន)', 'info');
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.classList.remove('hidden');
+    }
+  });
+
+  document.querySelectorAll('.demo-pill').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const errBox = $('login-error');
+      errBox.classList.add('hidden');
+      try {
+        const user = await loginOfflineDemo(btn.dataset.email, btn.dataset.pass);
+        await enterApp(user);
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.classList.remove('hidden');
+      }
+    });
+  });
+
+  $('logout-btn').addEventListener('click', async () => {
+    await logout();
+    exitApp();
+  });
+
+  // Sidebar navigation, desktop collapse & mobile drawer
+  document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
+    btn.addEventListener('click', () => switchView(btn.dataset.view));
+  });
+  $('open-sidebar-btn').addEventListener('click', toggleSidebar);
+  $('close-sidebar-btn').addEventListener('click', collapseSidebar);
+  $('sidebar-backdrop').addEventListener('click', closeMobileSidebar);
+  window.addEventListener('resize', () => {
+    if (!isMobileViewport()) closeMobileSidebar();
+    updateSidebarAria();
+  });
+
+  // Manual Refresh button
+  $('refresh-data-btn').addEventListener('click', () => loadAllData(true));
+
+  // Project filters
+  ['filter-search', 'filter-round', 'filter-campus', 'filter-subject', 'filter-type', 'filter-completeness'].forEach((id) => {
+    $(id).addEventListener('input', renderProjectsView);
+    $(id).addEventListener('change', renderProjectsView);
+  });
+
+  $('add-project-btn').addEventListener('click', () => openProjectModal(null));
+
+  // Bulk approve complete projects (Projects view + Committee view)
+  const handleBulkApprove = async (roundVal) => {
+    try {
+      const count = await bulkApproveCompleteProjects(roundVal, state.user);
+      await loadAllData(false);
+      showToast(
+        count > 0
+          ? `បានអនុម័តគម្រោងពេញលេញចំនួន ${count} ទៅជា "វាយតម្លៃបាន"`
+          : 'គ្មានគម្រោងពេញលេញដែលកំពុងរង់ចាំពិនិត្យទេ។',
+        count > 0 ? 'success' : 'info'
+      );
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  };
+  $('bulk-approve-eval-btn').addEventListener('click', () => handleBulkApprove($('filter-round').value));
+  $('committee-bulk-approve-btn').addEventListener('click', () => handleBulkApprove($('committee-round').value));
+
+  // Inline evalStatus change in Projects table
+  $('projects-tbody').addEventListener('change', async (e) => {
+    const sel = e.target.closest('.proj-eval-status-select');
+    if (!sel) return;
+    try {
+      await updateProjectEvalStatus(sel.dataset.id, sel.value, state.user);
+      await loadAllData(false);
+      showToast(`បានកែប្រែស្ថានភាពទៅជា "${sel.value}"`, 'success');
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  });
+
+  // Project table actions
+  $('projects-tbody').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-action]');
+    if (!btn) return;
+    const { action, id } = btn.dataset;
+    const proj = state.projects.find((p) => p.id === id);
+    if (!proj) return;
+
+    if (action === 'view-project') openProjectDetailModal(proj);
+    if (action === 'edit-project') openProjectModal(proj);
+    if (action === 'delete-project') {
+      if (!confirm(`តើអ្នកពិតជាចង់លុបគម្រោង ${proj.code} មែនទេ?`)) return;
+      try {
+        await deleteProject(proj.id, state.user, state.settings);
+        await loadAllData(false);
+        showToast(`បានលុបគម្រោង ${proj.code}`, 'success');
+      } catch (err) {
+        showToast(err.message, 'danger');
+      }
+    }
+  });
+
+  // Project form live behaviors
+  $('proj-subject-km').addEventListener('change', () => {
+    $('proj-subject-en').value = getSubjectEn($('proj-subject-km').value);
+    if (!$('proj-id').value) refreshAutoCode();
+    refreshStudentRowLabelsAndPreview();
+  });
+
+  $('proj-mentor-en').addEventListener('input', () => {
+    if (!$('proj-id').value) refreshAutoCode();
+  });
+
+  $('regen-code-btn').addEventListener('click', refreshAutoCode);
+
+  $('proj-mentor-select').addEventListener('change', (e) => {
+    const u = state.users.find((x) => x.id === e.target.value);
+    if (!u) return;
+    $('proj-mentor-km').value = u.nameKm || '';
+    $('proj-mentor-en').value = u.nameEn || '';
+    $('proj-mentor-gender').value = u.gender || 'ប្រុស';
+    $('proj-mentor-phone').value = u.phone || '';
+    if (u.campus) $('proj-campus').value = u.campus;
+    if (u.subjectKm && !$('proj-subject-km').value) {
+      $('proj-subject-km').value = u.subjectKm;
+      $('proj-subject-en').value = getSubjectEn(u.subjectKm);
+    }
+    if (!$('proj-id').value) refreshAutoCode();
+  });
+
+  $('add-student-row-btn').addEventListener('click', () => {
+    const container = $('students-container');
+    const count = container.querySelectorAll('[data-student-row]').length;
+    if (count >= 4) return;
+    container.insertAdjacentHTML('beforeend', createStudentRowHtml({}, count));
+    refreshStudentRowLabelsAndPreview();
+  });
+
+  $('students-container').addEventListener('click', (e) => {
+    if (e.target.classList.contains('remove-student-btn')) {
+      e.target.closest('[data-student-row]')?.remove();
+      refreshStudentRowLabelsAndPreview();
+    }
+  });
+
+  $('project-form').addEventListener('input', refreshStudentRowLabelsAndPreview);
+
+  $('project-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const payload = {
+        id: $('proj-id').value || null,
+        campus: $('proj-campus').value,
+        round: $('proj-round').value,
+        evalStatus: $('proj-eval-status').value,
+        code: $('proj-code').value,
+        subjectKm: $('proj-subject-km').value,
+        subjectEn: $('proj-subject-en').value,
+        mentorId: isAdmin(state.user) ? ($('proj-mentor-select').value || state.user.id) : state.user.id,
+        mentorNameKm: $('proj-mentor-km').value,
+        mentorNameEn: $('proj-mentor-en').value,
+        mentorGender: $('proj-mentor-gender').value,
+        mentorPhone: $('proj-mentor-phone').value,
+        topicKm: $('proj-topic-km').value,
+        topicEn: $('proj-topic-en').value,
+        projectType: $('proj-type').value,
+        reportLink: $('proj-report-link').value,
+        shortList: $('proj-shortlist').value,
+        students: collectStudentsFromForm(),
+      };
+
+      const saved = await saveProject(payload, state.user, state.settings);
+      closeModal('project-modal');
+      await loadAllData(false);
+      showToast(`បានរក្សាទុកគម្រោង ${saved.code} រួចរាល់!`, 'success');
+    } catch (err) {
+      if (err.code === 'DUPLICATE_STUDENTS') {
+        showDuplicateModal(err.conflicts);
+      } else {
+        showToast(err.message, 'danger');
+      }
+    }
+  });
+
+  // Users view filters & actions
+  ['user-filter-search', 'user-filter-role', 'user-filter-campus'].forEach((id) => {
+    $(id).addEventListener('input', renderUsersView);
+    $(id).addEventListener('change', renderUsersView);
+  });
+
+  $('add-user-btn').addEventListener('click', () => openUserModal(null));
+
+  $('users-tbody').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-action]');
+    if (!btn) return;
+    const { action, id } = btn.dataset;
+    const target = state.users.find((u) => u.id === id);
+    if (!target) return;
+
+    if (action === 'edit-user') openUserModal(target);
+    if (action === 'reset-pass') {
+      const nextPass = prompt(`បញ្ចូលពាក្យសម្ងាត់ថ្មីសម្រាប់ ${target.nameKm}:`, 'ngs12345');
+      if (!nextPass) return;
+      try {
+        await resetUserPassword(target.id, nextPass, state.user);
+        await loadAllData(false);
+        showToast(`បានកំណត់ពាក្យសម្ងាត់ថ្មីសម្រាប់ ${target.nameKm}`, 'success');
+      } catch (err) {
+        showToast(err.message, 'danger');
+      }
+    }
+    if (action === 'delete-user') {
+      if (!confirm(`តើអ្នកពិតជាចង់លុបគណនី ${target.nameKm} មែនទេ?`)) return;
+      try {
+        await deleteUser(target.id, state.user);
+        await loadAllData(false);
+        showToast(`បានលុបគណនី ${target.nameKm}`, 'success');
+      } catch (err) {
+        showToast(err.message, 'danger');
+      }
+    }
+  });
+
+  $('user-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const saved = await saveUser(
+        {
+          id: $('usr-id').value || null,
+          nameKm: $('usr-name-km').value,
+          nameEn: $('usr-name-en').value,
+          email: $('usr-email').value,
+          password: $('usr-password').value,
+          gender: $('usr-gender').value,
+          phone: $('usr-phone').value,
+          campus: $('usr-campus').value,
+          subjectKm: $('usr-subject').value,
+          role: $('usr-role').value,
+          projectTitle: $('usr-project-title')?.value || '',
+        },
+        state.user
+      );
+      closeModal('user-modal');
+      await loadAllData(false);
+      showToast(
+        saved.authProvisioned
+          ? 'បានរក្សាទុកគណនី និងបង្កើត Firebase Auth រួចរាល់!'
+          : 'បានរក្សាទុកគណនីរួចរាល់!',
+        'success'
+      );
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  });
+
+  // Settings view
+  $('setting-is-open').addEventListener('change', updateSettingsStatusPreview);
+  $('setting-deadline').addEventListener('change', updateSettingsStatusPreview);
+
+  $('settings-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!canEditSettings(state.user)) return;
+    try {
+      await dbAdapter.saveSettings({
+        isOpen: $('setting-is-open').checked,
+        deadline: $('setting-deadline').value,
+        updatedBy: state.user.nameKm || state.user.nameEn,
+      });
+      await loadAllData(false);
+      showToast('បានរក្សាទុកការកំណត់ការចុះឈ្មោះរួចរាល់!', 'success');
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  });
+
+  $('migrate-cloud-btn')?.addEventListener('click', async () => {
+    if (!canMigrateToCloud(state.user)) return;
+    if (!confirm('តើអ្នកចង់បញ្ជូនគម្រោង និងគណនីទាំងអស់ពី LocalStorage ឡើងទៅ Cloud Firestore (ngs-project-hub) មែនទេ?')) return;
+    try {
+      const res = await migrateLocalDataToFirebase(state.user);
+      showToast(
+        `បញ្ជូនឡើង Firebase ជោគជ័យ៖ ${res.projectsCount} គម្រោង, ${res.usersCount} គណនី (${res.batchesCommitted} batch)!`,
+        'success'
+      );
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  });
+
+  $('reset-demo-btn').addEventListener('click', async () => {
+    if (!confirm('កំណត់ទិន្នន័យ Local Demo Mode ឡើងវិញទាំងអស់?')) return;
+    resetDemoStorage();
+    state.selectedEvaluatorIds.clear();
+    state.selectedSupportIds.clear();
+    await loadAllData(true);
+    showToast('បានកំណត់ទិន្នន័យ Demo ឡើងវិញ!', 'success');
+  });
+
+  // Excel Importer view
+  $('download-sample-xlsx-btn').addEventListener('click', () => {
+    try {
+      downloadSampleExcelTemplate();
+      showToast('បានទាញយកគំរូ Excel (BT-ចុះឈ្មោះ)!', 'success');
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  });
+
+  $('excel-file-input').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const preview = await parseOfficialExcel(buf, $('import-campus').value);
+      renderImportPreview(preview);
+      showToast(`បានអានគម្រោងចំនួន ${preview.stats.totalProjects} ពី Sheet "${preview.sheetName}"`, 'info');
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  });
+
+  $('cancel-import-btn').addEventListener('click', () => {
+    state.importPreview = null;
+    $('excel-file-input').value = '';
+    $('import-preview-area').classList.add('hidden');
+  });
+
+  $('confirm-import-btn').addEventListener('click', async () => {
+    if (!state.importPreview) return;
+    try {
+      const skipDuplicates = $('import-skip-duplicates').checked;
+      const res = await commitExcelImport(state.importPreview, { skipDuplicates });
+      state.importPreview = null;
+      $('excel-file-input').value = '';
+      $('import-preview-area').classList.add('hidden');
+      await loadAllData(true);
+      showToast(
+        `នាំចូលជោគជ័យ៖ ${res.importedProjects} គម្រោង, បង្កើតគ្រូថ្មី ${res.createdMentors} នាក់ (រំលង ${res.skippedProjects})`,
+        'success'
+      );
+      switchView('projects');
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  });
+
+  // ==================== STEP 2: COMMITTEE EVENTS ====================
+  document.querySelectorAll('.subtab-btn[data-committee-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.committeeTab = btn.dataset.committeeTab;
+      renderCommitteeView();
+    });
+  });
+
+  $('committee-round').addEventListener('change', renderCommitteeView);
+
+  $('evaluator-pool-grid').addEventListener('change', (e) => {
+    const cb = e.target.closest('.eval-pool-checkbox');
+    if (!cb) return;
+    if (cb.checked) state.selectedEvaluatorIds.add(cb.value);
+    else state.selectedEvaluatorIds.delete(cb.value);
+    $('eval-pool-count').textContent = `គណៈកម្មការ៖ ${state.selectedEvaluatorIds.size} នាក់`;
+  });
+
+  $('eval-select-all-btn').addEventListener('click', () => {
+    state.users.forEach((u) => state.selectedEvaluatorIds.add(u.id));
+    renderCommitteeView();
+  });
+
+  $('eval-clear-all-btn').addEventListener('click', () => {
+    state.selectedEvaluatorIds.clear();
+    renderCommitteeView();
+  });
+
+  $('auto-assign-btn').addEventListener('click', async () => {
+    try {
+      const round = $('committee-round').value;
+      const assigned = await runAutoAssignEvaluators(
+        Array.from(state.selectedEvaluatorIds),
+        round,
+        state.user
+      );
+      await loadAllData(false);
+      showToast(`ចាត់តាំងស្វ័យប្រវត្តិជោគជ័យសម្រាប់ ${assigned.length} គម្រោង (${round})!`, 'success');
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  });
+
+  $('committee-projects-tbody').addEventListener('change', async (e) => {
+    const evalStatusSel = e.target.closest('.committee-eval-status-select');
+    if (evalStatusSel) {
+      try {
+        await updateProjectEvalStatus(evalStatusSel.dataset.id, evalStatusSel.value, state.user);
+        await loadAllData(false);
+        showToast(`បានកែប្រែស្ថានភាពគម្រោងទៅជា "${evalStatusSel.value}"`, 'success');
+      } catch (err) {
+        showToast(err.message, 'danger');
+      }
+      return;
+    }
+
+    const manualSel = e.target.closest('.manual-eval-select');
+    if (manualSel) {
+      try {
+        await manualSwapEvaluator(
+          manualSel.dataset.id,
+          Number(manualSel.dataset.slot),
+          manualSel.value,
+          state.user
+        );
+        await loadAllData(false);
+        showToast('បានកែប្រែគណៈកម្មការវាយតម្លៃរួចរាល់!', 'success');
+      } catch (err) {
+        showToast(err.message, 'danger');
+        renderCommitteeView();
+      }
+    }
+  });
+
+  // Support Committee events
+  $('support-pool-grid').addEventListener('change', (e) => {
+    const cb = e.target.closest('.support-pool-checkbox');
+    if (!cb) return;
+    if (cb.checked) state.selectedSupportIds.add(cb.value);
+    else state.selectedSupportIds.delete(cb.value);
+  });
+
+  $('load-bt-support-preset-btn')?.addEventListener('click', async () => {
+    try {
+      const round = $('committee-round').value;
+      const res = await applyBTSupportCommitteePreset(round, state.user);
+      await loadAllData(false);
+      showToast(
+        `ផ្ទុកបញ្ជី BT (២០២៦-២០២៧) រួចរាល់៖ ផ្គូផ្គងបាន ${res.matchedMentors}/${res.totalMentors} គ្រូដឹកនាំ (បង្កើតគណនីគណៈកម្មការថ្មី ${res.createdCommitteeUsers})`,
+        'success'
+      );
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  });
+
+  $('auto-balance-support-btn').addEventListener('click', async () => {
+    try {
+      const round = $('committee-round').value;
+      await autoBalanceSupportCommittee(Array.from(state.selectedSupportIds), round, state.user);
+      await loadAllData(false);
+      showToast('បានបែងចែកគណៈកម្មការជួយគាំទ្រដោយស្វ័យប្រវត្តិរួចរាល់!', 'success');
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  });
+
+  $('support-assign-tbody').addEventListener('change', async (e) => {
+    const sel = e.target.closest('.support-member-select');
+    if (!sel) return;
+    try {
+      const round = $('committee-round').value;
+      const mentors = groupMentorsForSupport(state.allProjects, state.supportAssignments, round);
+      const mentorRec = mentors.find((m) => m.mentorId === sel.dataset.mentorId);
+      if (!mentorRec) return;
+      await assignSupportCommittee(mentorRec, sel.value, round, state.user);
+      await loadAllData(false);
+      showToast('បានរក្សាទុកគណៈកម្មការជួយគាំទ្រ!', 'success');
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  });
+
+  // ==================== STEP 2: SCORING EVENTS ====================
+  $('scoring-round').addEventListener('change', renderScoringView);
+  $('scoring-search').addEventListener('input', renderScoringView);
+
+  $('scoring-tbody').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-action="open-scoring"]');
+    if (!btn) return;
+    const proj = state.allProjects.find((p) => p.id === btn.dataset.id);
+    if (proj) openScoringModal(proj);
+  });
+
+  $('score-input-value').addEventListener('input', updateScoringLivePreview);
+
+  $('scoring-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const saved = await submitProjectScore(
+        {
+          projectId: $('score-proj-id').value,
+          slot: Number($('score-slot-select').value),
+          score: $('score-input-value').value,
+          comment: $('score-comment-input').value,
+        },
+        state.user
+      );
+      closeModal('scoring-modal');
+      await loadAllData(false);
+      showToast(
+        `បានរក្សាទុកពិន្ទុគម្រោង ${saved.code} (ពិន្ទុចុងក្រោយ៖ ${saved.finalScore} • ${saved.result})`,
+        'success'
+      );
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  });
+
+  // ==================== STEP 3: OFFICIAL REPORTS & EXCEL EXPORT ====================
+  const applyAutoKhmerDate = (isoDate) => {
+    if (!isoDate) return;
+    const kh = formatKhmerDate(isoDate);
+    if ($('rep-date-picker')) $('rep-date-picker').value = kh.isoDate;
+    if ($('rep-lunar-date')) $('rep-lunar-date').value = kh.lunarDate;
+    if ($('rep-solar-date')) $('rep-solar-date').value = kh.solarDate;
+    state.reportSettings = saveReportSettings({
+      ...state.reportSettings,
+      printDate: kh.isoDate,
+      lunarDate: kh.lunarDate,
+      solarDate: kh.solarDate,
+    });
+    renderReportsPreviewOnly();
+  };
+
+  $('rep-date-picker')?.addEventListener('change', (e) => applyAutoKhmerDate(e.target.value));
+  $('rep-today-btn')?.addEventListener('click', () => applyAutoKhmerDate(getTodayIsoDate()));
+
+  const reportSettingInputs = [
+    'rep-campus', 'rep-round', 'rep-year', 'rep-lunar-date',
+    'rep-solar-date', 'rep-chair-name', 'rep-logo-left', 'rep-logo-right',
+  ];
+  reportSettingInputs.forEach((id) => {
+    const el = $(id);
+    if (!el) return;
+    const onUpdate = () => {
+      state.reportSettings = saveReportSettings({
+        campus: $('rep-campus').value,
+        round: $('rep-round').value,
+        academicYear: $('rep-year').value,
+        printDate: $('rep-date-picker')?.value || state.reportSettings.printDate,
+        lunarDate: $('rep-lunar-date').value,
+        solarDate: $('rep-solar-date').value,
+        chairName: $('rep-chair-name').value,
+        showLeftLogo: $('rep-logo-left').checked,
+        showRightLogo: $('rep-logo-right').checked,
+      });
+      renderReportsPreviewOnly();
+    };
+    el.addEventListener('input', onUpdate);
+    el.addEventListener('change', onUpdate);
+  });
+
+  document.querySelectorAll('.subtab-btn[data-report-template]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.activeReportTemplate = btn.dataset.reportTemplate;
+      document.querySelectorAll('.subtab-btn[data-report-template]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.reportTemplate === state.activeReportTemplate);
+      });
+      renderReportsPreviewOnly();
+    });
+  });
+
+  $('print-report-btn')?.addEventListener('click', () => {
+    const orientation = getTemplateOrientation(state.activeReportTemplate);
+    let styleEl = document.getElementById('dynamic-page-orientation');
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = 'dynamic-page-orientation';
+      document.head.appendChild(styleEl);
+    }
+    styleEl.textContent = `@media print { @page { size: A4 ${orientation}; margin: 12mm; } }`;
+    window.print();
+  });
+
+  $('export-excel-btn')?.addEventListener('click', () => {
+    try {
+      const filename = exportFullExcelWorkbook(
+        state.allProjects,
+        state.users,
+        state.supportAssignments,
+        state.reportSettings
+      );
+      showToast(`បានទាញយកឯកសារ ${filename} រួចរាល់!`, 'success');
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  });
+
+  // ==================== BULK ROW SELECTION & TWO-STEP DATA CLEANUP ====================
+  $('projects-select-all')?.addEventListener('change', (e) => {
+    if (!canBulkManageProjects(state.user)) return;
+    const list = getFilteredProjects();
+    if (e.target.checked) list.forEach((p) => state.selectedProjectIds.add(p.id));
+    else list.forEach((p) => state.selectedProjectIds.delete(p.id));
+    renderProjectsView();
+  });
+
+  $('projects-tbody').addEventListener('change', (e) => {
+    const cb = e.target.closest('.proj-row-checkbox');
+    if (!cb || !canBulkManageProjects(state.user)) return;
+    if (cb.checked) state.selectedProjectIds.add(cb.dataset.id);
+    else state.selectedProjectIds.delete(cb.dataset.id);
+    updateProjectsBulkBar();
+  });
+
+  $('bulk-clear-selection-btn')?.addEventListener('click', () => {
+    state.selectedProjectIds.clear();
+    renderProjectsView();
+  });
+
+  $('bulk-apply-btn')?.addEventListener('click', async () => {
+    if (!canBulkManageProjects(state.user)) return;
+    const ids = Array.from(state.selectedProjectIds);
+    const evalStatus = $('bulk-eval-status-select').value;
+    const round = $('bulk-round-select').value;
+    if (!ids.length) return showToast('សូមជ្រើសរើសគម្រោងយ៉ាងតិច ១ ជួរ។', 'warning');
+    if (!evalStatus && !round) return showToast('សូមជ្រើសរើសការងារគម្រោង ឬជុំដែលត្រូវប្តូរ។', 'warning');
+    try {
+      const updatedCount = await bulkUpdateSelectedProjects(ids, { evalStatus, round }, state.user);
+      state.selectedProjectIds.clear();
+      $('bulk-eval-status-select').value = '';
+      $('bulk-round-select').value = '';
+      await loadAllData(false);
+      showToast(`បានកែប្រែគម្រោងចំនួន ${updatedCount} រួចរាល់!`, 'success');
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  });
+
+  const updateCleanupModalUI = () => {
+    const scope = $('cleanup-scope').value;
+    const showFilters = scope === 'scores' || scope === 'all';
+    $('cleanup-filter-row').classList.toggle('hidden', !showFilters);
+
+    const preview = previewDataCleanup(
+      {
+        scope,
+        selectedIds: Array.from(state.selectedProjectIds),
+        campus: showFilters ? $('cleanup-campus').value : '',
+        round: showFilters ? $('cleanup-round').value : '',
+      },
+      state.allProjects,
+      state.users,
+      state.user?.id || ''
+    );
+
+    const codesText =
+      preview.codes.length > 0
+        ? `<div class="small" style="margin-top:4px;"><strong>លេខកូដ៖</strong> ${escapeHtml(preview.codes.slice(0, 15).join(', '))}${preview.codes.length > 15 ? ` ... (+${preview.codes.length - 15})` : ''}</div>`
+        : '';
+
+    const detailLine =
+      scope === 'demo'
+        ? `នឹងលុបគម្រោងសាកល្បង <strong>${preview.projectCount}</strong> និងគណនីសាកល្បង <strong>${preview.userCount}</strong> (រក្សាទិន្នន័យពិតទាំងអស់)`
+        : scope === 'scores'
+        ? `នឹងសម្អាតពិន្ទុ និងការចាត់តាំងគណៈកម្មការលើគម្រោងចំនួន <strong>${preview.projectCount}</strong> (រក្សាគម្រោង និងគ្រូដឹកនាំ)`
+        : `នឹងលុបគម្រោងចំនួន <strong>${preview.projectCount}</strong> ជាអចិន្ត្រៃយ៍ (មិនអាចត្រឡប់ក្រោយវិញបានទេ)`;
+
+    $('cleanup-preview-box').innerHTML = `<div><strong>${escapeHtml(preview.label)}</strong></div><div>${detailLine}</div>${codesText}`;
+    syncCleanupExecuteBtn(preview.totalCount);
+  };
+
+  const syncCleanupExecuteBtn = (targetCount = null) => {
+    const checked = $('cleanup-confirm-check').checked;
+    const typed = $('cleanup-confirm-text').value.trim();
+    const countOk = targetCount === null ? true : targetCount > 0;
+    $('cleanup-execute-btn').disabled = !(checked && typed === RESET_CONFIRM_PHRASE && countOk);
+  };
+
+  const openCleanupModal = (defaultScope = 'demo') => {
+    if (!canResetData(state.user)) return;
+    $('cleanup-form').reset();
+    $('cleanup-scope').value = defaultScope;
+    $('cleanup-confirm-check').checked = false;
+    $('cleanup-confirm-text').value = '';
+    updateCleanupModalUI();
+    openModal('cleanup-modal');
+  };
+
+  $('open-cleanup-modal-btn')?.addEventListener('click', () => openCleanupModal('demo'));
+  $('bulk-delete-selected-btn')?.addEventListener('click', () => openCleanupModal('selected'));
+  $('cleanup-scope')?.addEventListener('change', updateCleanupModalUI);
+  $('cleanup-campus')?.addEventListener('change', updateCleanupModalUI);
+  $('cleanup-round')?.addEventListener('change', updateCleanupModalUI);
+  $('cleanup-confirm-check')?.addEventListener('change', () => updateCleanupModalUI());
+  $('cleanup-confirm-text')?.addEventListener('input', () => updateCleanupModalUI());
+
+  $('cleanup-backup-btn')?.addEventListener('click', () => {
+    try {
+      const filename = exportFullExcelWorkbook(
+        state.allProjects,
+        state.users,
+        state.supportAssignments,
+        state.reportSettings
+      );
+      showToast(`បានទាញយកឯកសារ Backup (${filename}) រួចរាល់!`, 'success');
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  });
+
+  $('cleanup-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const scope = $('cleanup-scope').value;
+    const showFilters = scope === 'scores' || scope === 'all';
+    try {
+      const res = await executeDataCleanup(
+        {
+          scope,
+          selectedIds: Array.from(state.selectedProjectIds),
+          campus: showFilters ? $('cleanup-campus').value : '',
+          round: showFilters ? $('cleanup-round').value : '',
+          confirmChecked: $('cleanup-confirm-check').checked,
+          confirmText: $('cleanup-confirm-text').value,
+        },
+        state.user
+      );
+      state.selectedProjectIds.clear();
+      closeModal('cleanup-modal');
+      await loadAllData(true);
+      if (res.clearedScores > 0) {
+        showToast(`បានសម្អាតពិន្ទុ និងការចាត់តាំងលើ ${res.clearedScores} គម្រោងរួចរាល់!`, 'success');
+      } else {
+        showToast(`បានលុបគម្រោង ${res.deletedProjects} និងគណនី ${res.deletedUsers} រួចរាល់!`, 'success');
+      }
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  });
+
+  // Generic modal close buttons
+  document.querySelectorAll('.modal-close').forEach((btn) => {
+    btn.addEventListener('click', () => closeModal(btn.dataset.close));
+  });
+  document.querySelectorAll('.modal').forEach((modal) => {
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) modal.classList.add('hidden');
+    });
+  });
+}
+
+function renderReportsView() {
+  const s = state.reportSettings || loadReportSettings();
+  if ($('rep-campus')) $('rep-campus').value = s.campus;
+  if ($('rep-round')) $('rep-round').value = s.round;
+  if ($('rep-year')) $('rep-year').value = s.academicYear;
+  if ($('rep-date-picker')) $('rep-date-picker').value = s.printDate || '2026-12-01';
+  if ($('rep-lunar-date')) $('rep-lunar-date').value = s.lunarDate;
+  if ($('rep-solar-date')) $('rep-solar-date').value = s.solarDate;
+  if ($('rep-chair-name')) $('rep-chair-name').value = s.chairName;
+  if ($('rep-logo-left')) $('rep-logo-left').checked = Boolean(s.showLeftLogo);
+  if ($('rep-logo-right')) $('rep-logo-right').checked = Boolean(s.showRightLogo);
+  renderReportsPreviewOnly();
+}
+
+function renderReportsPreviewOnly() {
+  const container = $('report-preview-container');
+  if (!container) return;
+  container.innerHTML = renderOfficialReportHtml(
+    state.activeReportTemplate,
+    state.allProjects,
+    state.users,
+    state.supportAssignments,
+    state.reportSettings
+  );
+}
+
+// ==================== BOOTSTRAP ====================
+async function init() {
+  populateDropdowns();
+  applyDesktopSidebarPreference();
+  bindEvents();
+  updateModeBadges();
+
+  const existingSession = getCurrentUser();
+  if (existingSession) {
+    await enterApp(existingSession);
+  }
+}
+
+init();

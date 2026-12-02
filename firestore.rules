@@ -1,0 +1,100 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function currentUserDoc() {
+      return get(/databases/$(database)/documents/ngs_users/$(request.auth.uid));
+    }
+
+    function currentUserRole() {
+      return isSignedIn() && exists(/databases/$(database)/documents/ngs_users/$(request.auth.uid))
+        ? currentUserDoc().data.role
+        : '';
+    }
+
+    function isSystemOwnerEmail() {
+      return isSignedIn() && request.auth.token.email == 'phaijohnaa@gmail.com';
+    }
+
+    function isSystemAdmin() {
+      return isSystemOwnerEmail() || currentUserRole() == 'system_admin';
+    }
+
+    function isProjectLead() {
+      return currentUserRole() == 'project_lead';
+    }
+
+    function isViceAdmin() {
+      return currentUserRole() == 'vice_admin';
+    }
+
+    function isCommitteeManager() {
+      return isSystemAdmin() || isProjectLead() || isViceAdmin();
+    }
+
+    function isRegistrationOpen() {
+      let regPath = /databases/$(database)/documents/ngs_settings/registration;
+      return !exists(regPath) || get(regPath).data.isOpen == true;
+    }
+
+    // ==================== USERS COLLECTION (ngs_users) ====================
+    match /ngs_users/{userId} {
+      // Authenticated users can read profiles (needed for mentor/evaluator lookup & dropdowns)
+      allow read: if isSignedIn();
+
+      // Only system_admin can create, update roles, or delete user profiles
+      // Nobody can delete or downgrade a system_admin account except system_admin themselves (and not self-delete)
+      allow create: if isSystemAdmin();
+      allow update: if isSystemAdmin();
+      allow delete: if isSystemAdmin()
+                    && resource.data.role != 'system_admin'
+                    && userId != request.auth.uid;
+    }
+
+    // ==================== PROJECTS COLLECTION (ngs_projects) ====================
+    match /ngs_projects/{projectId} {
+      // Signed-in users can read projects (mentors filter client-side + duplicate check needs campus list)
+      allow read: if isSignedIn();
+
+      // System Admin, Project Lead, Vice-Admin can create/edit projects;
+      // Mentors can create/edit ONLY their own mentored projects while registration is open
+      allow create: if isCommitteeManager()
+                    || (isSignedIn() && isRegistrationOpen() && request.resource.data.mentorId == request.auth.uid);
+
+      allow update: if isCommitteeManager()
+                    || (isSignedIn() && isRegistrationOpen() && resource.data.mentorId == request.auth.uid)
+                    || (
+                      // Assigned Evaluator 1 or Evaluator 2 can submit scores/comments (never on own mentored project)
+                      isSignedIn()
+                      && resource.data.mentorId != request.auth.uid
+                      && (resource.data.evaluator1Id == request.auth.uid || resource.data.evaluator2Id == request.auth.uid)
+                    );
+
+      // Destructive deletes: system_admin, or project_lead/vice_admin for individual records,
+      // or mentor on their own project while registration is open
+      allow delete: if isSystemAdmin()
+                    || isProjectLead()
+                    || isViceAdmin()
+                    || (isSignedIn() && isRegistrationOpen() && resource.data.mentorId == request.auth.uid);
+    }
+
+    // ==================== SETTINGS COLLECTION (ngs_settings) ====================
+    match /ngs_settings/{settingId} {
+      allow read: if isSignedIn();
+      // Registration lock can be toggled by system_admin or project_lead; system settings only by system_admin
+      allow write: if isSystemAdmin()
+                   || (settingId == 'registration' && isProjectLead());
+    }
+
+    // ==================== SUPPORT COMMITTEE COLLECTION (ngs_support) ====================
+    match /ngs_support/{supportId} {
+      allow read: if isSignedIn();
+      allow write: if isCommitteeManager();
+    }
+  }
+}

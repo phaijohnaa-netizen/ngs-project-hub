@@ -1,0 +1,1070 @@
+<!DOCTYPE html>
+<html lang="km">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NGS Project Hub — ប្រព័ន្ធគ្រប់គ្រងការងារគម្រោងសាលារៀនជំនាន់ថ្មី</title>
+  <link rel="icon" type="image/jpeg" href="NGS_Logo.jpeg" />
+  <!-- Google Font: Battambang (Khmer) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Battambang:wght@400;700&family=Moul&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/print.css" />
+  <!-- SheetJS (xlsx) CDN for Official Excel Import & Sample Template -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+  <!-- ==================== LOGIN SCREEN ==================== -->
+  <section id="login-screen" class="login-screen">
+    <div class="login-card">
+      <div class="login-header">
+        <img src="NGS_Logo.jpeg" alt="NGS Logo" class="brand-logo-img" />
+        <h1 class="kh-heading">NGS Project Hub</h1>
+        <p class="login-subtitle">ប្រព័ន្ធគ្រប់គ្រងការងារគម្រោង • វិទ្យាល័យបឹងត្របែក</p>
+        <span id="login-mode-badge" class="badge badge-info">Local Demo Mode</span>
+      </div>
+
+      <form id="login-form" class="login-form">
+        <div class="form-group">
+          <label for="login-email">អ៊ីមែល (Email)</label>
+          <input type="email" id="login-email" required placeholder="admin@ngs.edu.kh" autocomplete="username" />
+        </div>
+        <div class="form-group">
+          <label for="login-password">ពាក្យសម្ងាត់ (Password)</label>
+          <input type="password" id="login-password" required placeholder="••••••••" autocomplete="current-password" />
+        </div>
+        <div id="login-error" class="form-error hidden"></div>
+        <button type="submit" class="btn btn-primary btn-block">ចូលប្រព័ន្ធ (Sign In)</button>
+      </form>
+
+      <div class="demo-accounts-box">
+        <button type="button" id="offline-mode-btn" class="btn btn-outline btn-sm btn-block" style="margin-bottom:12px;">
+          🔌 ចូលប្រើសាកល្បង (Local Offline Mode)
+        </button>
+        <div class="demo-accounts-title">គណនីសាកល្បងរហ័ស (Quick Offline Accounts)</div>
+        <div class="demo-pills demo-pills-4">
+          <button type="button" class="demo-pill" data-email="phaijohnaa@gmail.com" data-pass="admin123">
+            <strong>ផៃ ចន</strong>
+            <span>System Admin</span>
+          </button>
+          <button type="button" class="demo-pill" data-email="lead@ngs.edu.kh" data-pass="lead123">
+            <strong>ប្រធានគម្រោង</strong>
+            <span>Project Lead</span>
+          </button>
+          <button type="button" class="demo-pill" data-email="vice@ngs.edu.kh" data-pass="vice123">
+            <strong>អនុប្រធាន</strong>
+            <span>Vice-Admin</span>
+          </button>
+          <button type="button" class="demo-pill" data-email="mentor@ngs.edu.kh" data-pass="mentor123">
+            <strong>គ្រូដឹកនាំ</strong>
+            <span>Mentor</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== MAIN APP SHELL ==================== -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- Full-Width Royal Blue & Gold Top Navbar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="open-sidebar-btn" class="icon-btn sidebar-toggle-btn" title="បើក / បិទម៉ឺនុយ (Toggle Sidebar)" aria-label="Toggle Sidebar" aria-expanded="true">☰</button>
+        <div class="topbar-brand">
+          <img src="NGS_Logo.jpeg" alt="NGS Logo" class="brand-logo-img" />
+          <div class="topbar-brand-text">
+            <div class="kh-heading topbar-title">NGS Project Hub</div>
+            <div class="topbar-subtitle">ប្រព័ន្ធគ្រប់គ្រងការងារគម្រោង • វិទ្យាល័យបឹងត្របែក</div>
+          </div>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span id="storage-mode-pill" class="badge badge-gold">Local Demo Mode</span>
+        <button id="refresh-data-btn" class="btn btn-topbar btn-sm" title="ទាញទិន្នន័យឡើងវិញ">
+          ↻ ធ្វើបច្ចុប្បន្នភាព
+        </button>
+        <div class="topbar-user-badge">
+          <div class="user-avatar" id="sidebar-user-avatar">A</div>
+          <div class="user-info-mini">
+            <div class="user-name" id="sidebar-user-name">-</div>
+            <div class="user-role" id="sidebar-user-role">-</div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Mobile/Tablet Sidebar Backdrop -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+    <!-- Collapsible Left Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Main navigation">
+      <div class="sidebar-header">
+        <div class="sidebar-header-label">ម៉ឺនុយគ្រប់គ្រង</div>
+        <button id="close-sidebar-btn" class="icon-btn sidebar-collapse-btn" title="បង្រួមម៉ឺនុយ (Collapse)" aria-label="Collapse Sidebar">&laquo;</button>
+      </div>
+
+      <nav class="sidebar-nav">
+        <div class="nav-section-label">ម៉ឺនុយចម្បង (Step 1)</div>
+        <button class="nav-item active" data-view="projects">
+          <span class="nav-icon">📋</span>
+          <span>បញ្ជីគម្រោង (Projects)</span>
+        </button>
+        <button class="nav-item" data-view="users" id="nav-users">
+          <span class="nav-icon">👥</span>
+          <span>គណនីគ្រូដឹកនាំ (Users)</span>
+        </button>
+        <button class="nav-item" data-view="settings" id="nav-settings">
+          <span class="nav-icon">🔒</span>
+          <span>ការកំណត់ចុះឈ្មោះ (Lock)</span>
+        </button>
+        <button class="nav-item" data-view="importer" id="nav-importer">
+          <span class="nav-icon">📥</span>
+          <span>នាំចូល Excel (Import)</span>
+        </button>
+
+        <div class="nav-section-label">វាយតម្លៃ និងគណៈកម្មការ (Step 2)</div>
+        <button class="nav-item" data-view="committee" id="nav-committee">
+          <span class="nav-icon">⚖️</span>
+          <span>ចាត់តាំងគណៈកម្មការ</span>
+        </button>
+        <button class="nav-item" data-view="scoring" id="nav-scoring">
+          <span class="nav-icon">📝</span>
+          <span>វាយតម្លៃគម្រោង (Scoring)</span>
+        </button>
+
+        <div class="nav-section-label">របាយការណ៍ផ្លូវការ (Step 3)</div>
+        <button class="nav-item" data-view="reports" id="nav-reports">
+          <span class="nav-icon">🖨️</span>
+          <span>បោះពុម្ពរបាយការណ៍ PDF &amp; Excel</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button id="logout-btn" class="btn btn-outline btn-sm btn-block">ចាកចេញ (Logout)</button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main-wrapper">
+      <!-- Global Registration Lock Banner -->
+      <div id="lock-banner" class="lock-banner hidden">
+        <div class="lock-banner-content">
+          <span class="lock-icon">🚫</span>
+          <div>
+            <strong>ការចុះឈ្មោះត្រូវបានបិទ</strong>
+            <span id="lock-banner-detail"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Open Deadline Info Bar -->
+      <div id="open-deadline-bar" class="info-banner hidden">
+        <div class="lock-banner-content">
+          <span>🟢</span>
+          <div>
+            <strong>ការចុះឈ្មោះកំពុងបើក</strong>
+            <span id="open-deadline-detail"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Main Content Views -->
+      <main class="main-content">
+        <div class="page-header-bar">
+          <h2 id="page-title" class="kh-heading page-title">បញ្ជីគម្រោង (Projects)</h2>
+        </div>
+
+        <!-- ========== VIEW 1: PROJECTS ========== -->
+        <section id="view-projects" class="view-section">
+          <!-- KPI Stats -->
+          <div class="stats-grid">
+            <div class="stat-card stat-card-indigo">
+              <div class="stat-label">គម្រោងសរុប</div>
+              <div class="stat-value stat-indigo" id="stat-total-projects">0</div>
+            </div>
+            <div class="stat-card stat-card-green">
+              <div class="stat-label">ព័ត៌មានពេញលេញ</div>
+              <div class="stat-value stat-green" id="stat-complete-projects">0</div>
+            </div>
+            <div class="stat-card stat-card-orange">
+              <div class="stat-label">មិនទាន់ពេញលេញ</div>
+              <div class="stat-value stat-orange" id="stat-incomplete-projects">0</div>
+            </div>
+            <div class="stat-card stat-card-blue">
+              <div class="stat-label">សិស្សចូលរួមសរុប</div>
+              <div class="stat-value stat-blue" id="stat-total-students">0</div>
+            </div>
+          </div>
+
+          <!-- Toolbar & Filters -->
+          <div class="card toolbar-card">
+            <div class="filters-row">
+              <input type="text" id="filter-search" class="input-control search-input" placeholder="ស្វែងរកតាម កូដ, ប្រធានបទ, គ្រូដឹកនាំ, ឈ្មោះសិស្ស..." />
+              <select id="filter-round" class="input-control">
+                <option value="">ជុំទាំងអស់ (Round)</option>
+                <option value="ជុំទី១">ជុំទី១</option>
+                <option value="ជុំទី២">ជុំទី២</option>
+              </select>
+              <select id="filter-campus" class="input-control">
+                <option value="">សាខាទាំងអស់ (Campus)</option>
+              </select>
+              <select id="filter-subject" class="input-control">
+                <option value="">មុខវិជ្ជាទាំងអស់ (Subject)</option>
+              </select>
+              <select id="filter-type" class="input-control">
+                <option value="">ប្រភេទគម្រោងទាំងអស់</option>
+              </select>
+              <select id="filter-completeness" class="input-control">
+                <option value="">ស្ថានភាពទាំងអស់</option>
+                <option value="complete">ពេញលេញ</option>
+                <option value="incomplete">មិនទាន់ពេញលេញ</option>
+              </select>
+              <button id="bulk-approve-eval-btn" class="btn btn-outline hidden" title="កំណត់គម្រោងពេញលេញទាំងអស់ទៅជា វាយតម្លៃបាន">✓ អនុម័តគម្រោងពេញលេញ</button>
+              <button id="open-cleanup-modal-btn" class="btn btn-outline text-danger hidden" title="សម្អាត ឬលុបទិន្នន័យដោយមានការបញ្ជាក់ ២ ដំណាក់កាល">🧹 សម្អាត / លុបទិន្នន័យ</button>
+              <button id="add-project-btn" class="btn btn-primary">+ ចុះឈ្មោះគម្រោងថ្មី</button>
+            </div>
+
+            <!-- Bulk Actions Bar (Admin & Vice-Admin Only) -->
+            <div id="projects-bulk-bar" class="bulk-actions-bar hidden">
+              <span class="badge badge-primary" id="bulk-selected-count">បានជ្រើសរើស៖ 0 គម្រោង</span>
+              <select id="bulk-eval-status-select" class="input-control inline-select">
+                <option value="">-- ប្តូរការងារគម្រោង --</option>
+                <option value="វាយតម្លៃបាន">វាយតម្លៃបាន</option>
+                <option value="វាយតម្លៃដក២០ពិន្ទុ">វាយតម្លៃដក២០ពិន្ទុ</option>
+                <option value="រង់ចាំពិនិត្យ">រង់ចាំពិនិត្យ</option>
+                <option value="មិនអាចវាយតម្លៃបាន">មិនអាចវាយតម្លៃបាន</option>
+              </select>
+              <select id="bulk-round-select" class="input-control inline-select">
+                <option value="">-- ប្តូរជុំ (Round) --</option>
+                <option value="ជុំទី១">ជុំទី១</option>
+                <option value="ជុំទី២">ជុំទី២</option>
+              </select>
+              <button type="button" id="bulk-apply-btn" class="btn btn-primary btn-sm">អនុវត្តការកែប្រែ</button>
+              <button type="button" id="bulk-delete-selected-btn" class="btn btn-danger btn-sm">🗑 លុបជួរដែលបានជ្រើសរើស</button>
+              <button type="button" id="bulk-clear-selection-btn" class="btn btn-ghost btn-sm">ដកការជ្រើសរើស</button>
+            </div>
+          </div>
+
+          <!-- Projects Table -->
+          <div class="card table-card">
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th id="th-select-all" class="hidden" style="width:36px;text-align:center;">
+                      <input type="checkbox" id="projects-select-all" title="ជ្រើសរើសទាំងអស់" />
+                    </th>
+                    <th>កូដ</th>
+                    <th>សាខា / ជុំ</th>
+                    <th>មុខវិជ្ជា</th>
+                    <th>ប្រធានបទគម្រោង</th>
+                    <th>ប្រភេទ</th>
+                    <th>គ្រូដឹកនាំ</th>
+                    <th>សិស្ស</th>
+                    <th>ការងារគម្រោង / ស្ថានភាព</th>
+                    <th>សកម្មភាព</th>
+                  </tr>
+                </thead>
+                <tbody id="projects-tbody">
+                  <tr><td colspan="10" class="empty-cell">កំពុងផ្ទុកទិន្នន័យ...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========== VIEW 2: USERS MANAGEMENT ========== -->
+        <section id="view-users" class="view-section hidden">
+          <div class="card toolbar-card">
+            <div class="filters-row">
+              <input type="text" id="user-filter-search" class="input-control search-input" placeholder="ស្វែងរកឈ្មោះ អ៊ីមែល ឬលេខទូរស័ព្ទ..." />
+              <select id="user-filter-role" class="input-control">
+                <option value="">តួនាទីប្រព័ន្ធទាំងអស់</option>
+                <option value="system_admin">អ្នកគ្រប់គ្រងប្រព័ន្ធ (System Admin)</option>
+                <option value="project_lead">ប្រធានគម្រោង (Project Lead)</option>
+                <option value="vice_admin">អនុប្រធានគម្រោង (Vice-Admin)</option>
+                <option value="mentor">គ្រូដឹកនាំ / គណៈកម្មការ (Mentor)</option>
+              </select>
+              <select id="user-filter-campus" class="input-control">
+                <option value="">សាខាទាំងអស់</option>
+              </select>
+              <button id="add-user-btn" class="btn btn-primary">+ បន្ថែមគណនី</button>
+            </div>
+          </div>
+
+          <div class="card table-card">
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>ឈ្មោះ (ខ្មែរ / EN)</th>
+                    <th>ភេទ</th>
+                    <th>អ៊ីមែល</th>
+                    <th>ទូរស័ព្ទ</th>
+                    <th>មុខវិជ្ជា</th>
+                    <th>សាខា</th>
+                    <th>តួនាទីប្រព័ន្ធ / ក្នុងគម្រោង</th>
+                    <th>សកម្មភាព</th>
+                  </tr>
+                </thead>
+                <tbody id="users-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========== VIEW 3: REGISTRATION SETTINGS & LOCK ========== -->
+        <section id="view-settings" class="view-section hidden">
+          <div class="card settings-card">
+            <h3 class="kh-heading section-title">ការកំណត់ការបើក / បិទការចុះឈ្មោះ</h3>
+            <p class="text-muted">អ្នកគ្រប់គ្រងប្រព័ន្ធ និងប្រធានគម្រោងអាចបើក ឬបិទការចុះឈ្មោះបាន។ ពេលបិទ ឬផុតកំណត់ថ្ងៃ គ្រូដឹកនាំ (Mentor) នឹងអាចមើលបានតែប៉ុណ្ណោះ (Read-Only)។</p>
+
+            <form id="settings-form" class="settings-form">
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">ស្ថានភាពចុះឈ្មោះ (បើក / បិទការចុះឈ្មោះ)</div>
+                  <div class="text-muted small">បិទដើម្បីចាក់សោការបន្ថែម ឬកែប្រែគម្រោងសម្រាប់គ្រូដឹកនាំភ្លាមៗ</div>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="setting-is-open" />
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+
+              <div class="form-group">
+                <label for="setting-deadline">ថ្ងៃផុតកំណត់ចុះឈ្មោះ (Registration Deadline - Optional)</label>
+                <input type="datetime-local" id="setting-deadline" class="input-control" />
+                <div class="text-muted small">ប្រសិនបើកំណត់ថ្ងៃផុតកំណត់ ប្រព័ន្ធនឹងបិទការចុះឈ្មោះដោយស្វ័យប្រវត្តិក្រោយម៉ោងកំណត់។</div>
+              </div>
+
+              <div class="setting-status-preview" id="setting-status-preview"></div>
+
+              <div class="form-actions" id="settings-actions">
+                <button type="submit" class="btn btn-primary">រក្សាទុកការកំណត់</button>
+                <button type="button" id="migrate-cloud-btn" class="btn btn-gold hidden">☁️ បញ្ជូនទិន្នន័យ Local ឡើង Firebase (Migrate Local Data to Cloud)</button>
+                <button type="button" id="reset-demo-btn" class="btn btn-outline hidden">កំណត់ទិន្នន័យ Demo ឡើងវិញ</button>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <!-- ========== VIEW 4: EXCEL IMPORTER ========== -->
+        <section id="view-importer" class="view-section hidden">
+          <div class="card importer-card">
+            <div class="importer-header">
+              <div>
+                <h3 class="kh-heading section-title">នាំចូលទិន្នន័យពីឯកសារ Excel ផ្លូវការ (.xlsx)</h3>
+                <p class="text-muted">គាំទ្រទម្រង់ Sheet <code>BT-ចុះឈ្មោះ</code> (ជួរដេកទី ៩ ជាក្បាលតារាង, ជួរដេកទី ១០+ ជាទិន្នន័យ, ជួរឈរ A ដល់ AF)។</p>
+              </div>
+              <button type="button" id="download-sample-xlsx-btn" class="btn btn-outline">⬇ ទាញយកគំរូ Excel (.xlsx)</button>
+            </div>
+
+            <div class="importer-controls">
+              <div class="form-group">
+                <label for="import-campus">ជ្រើសរើសសាខាសម្រាប់ទិន្នន័យនាំចូល (Campus)</label>
+                <select id="import-campus" class="input-control"></select>
+              </div>
+              <div class="form-group">
+                <label for="excel-file-input">ជ្រើសរើសឯកសារ Excel (.xlsx / .xls)</label>
+                <input type="file" id="excel-file-input" class="input-control" accept=".xlsx,.xls" />
+              </div>
+            </div>
+
+            <div id="import-preview-area" class="import-preview-area hidden">
+              <div class="stats-grid compact-stats">
+                <div class="stat-card">
+                  <div class="stat-label">គម្រោងរកឃើញ</div>
+                  <div class="stat-value" id="imp-stat-projects">0</div>
+                </div>
+                <div class="stat-card">
+                  <div class="stat-label">គ្រូដឹកនាំសរុប (គណនីថ្មី)</div>
+                  <div class="stat-value text-primary" id="imp-stat-mentors">0</div>
+                </div>
+                <div class="stat-card">
+                  <div class="stat-label">សិស្សស្ទួនត្រូវបានរកឃើញ</div>
+                  <div class="stat-value text-danger" id="imp-stat-duplicates">0</div>
+                </div>
+                <div class="stat-card">
+                  <div class="stat-label">Sheet ដែលបានអាន</div>
+                  <div class="stat-value small-stat" id="imp-stat-sheet">-</div>
+                </div>
+              </div>
+
+              <div id="import-duplicate-warning" class="alert alert-danger hidden"></div>
+
+              <div class="table-responsive preview-table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>កូដ</th>
+                      <th>មុខវិជ្ជា</th>
+                      <th>គ្រូដឹកនាំ</th>
+                      <th>ប្រធានបទ</th>
+                      <th>សិស្ស</th>
+                      <th>ស្ថានភាពពិនិត្យ</th>
+                    </tr>
+                  </thead>
+                  <tbody id="import-preview-tbody"></tbody>
+                </table>
+              </div>
+
+              <div class="import-confirm-bar">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="import-skip-duplicates" />
+                  រំលងជួរដែលមានសិស្សស្ទួន (Skip rows with duplicate students — លំនាំដើមអនុញ្ញាតឱ្យសិស្សចូលច្រើនក្លឹប)
+                </label>
+                <div class="form-actions">
+                  <button type="button" id="cancel-import-btn" class="btn btn-outline">បោះបង់</button>
+                  <button type="button" id="confirm-import-btn" class="btn btn-primary">បញ្ជាក់ការនាំចូល (Confirm Import)</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========== VIEW 5: COMMITTEE ASSIGNMENT (STEP 2) ========== -->
+        <section id="view-committee" class="view-section hidden">
+          <!-- Sub-tabs & Round Toolbar -->
+          <div class="card toolbar-card">
+            <div class="committee-top-bar">
+              <div class="subtab-bar">
+                <button type="button" class="subtab-btn active" data-committee-tab="evaluators">⚖️ គណៈកម្មការវាយតម្លៃ (Evaluator Auto-Assign)</button>
+                <button type="button" class="subtab-btn" data-committee-tab="support">🤝 គណៈកម្មការជួយគាំទ្រ (Support Committee)</button>
+              </div>
+              <div class="filters-row">
+                <select id="committee-round" class="input-control">
+                  <option value="ជុំទី១">ជុំទី១</option>
+                  <option value="ជុំទី២">ជុំទី២</option>
+                </select>
+                <button type="button" id="committee-bulk-approve-btn" class="btn btn-outline btn-sm">✓ អនុម័តគម្រោងពេញលេញទាំងអស់</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB A: EVALUATOR AUTO-ASSIGN & MANUAL SWAP -->
+          <div id="committee-tab-evaluators">
+            <div class="card pool-card">
+              <div class="pool-header">
+                <div>
+                  <h3 class="kh-heading section-title">ជ្រើសរើសបញ្ជីគណៈកម្មការវាយតម្លៃ (Evaluator Pool)</h3>
+                  <p class="text-muted small">អាចវាយតម្លៃឆ្លងមុខវិជ្ជាបាន • គោរពច្បាប់តឹងរឹង ៣៖ មិនវាយតម្លៃក្រុមខ្លួនដឹកនាំ និង គ.ក ទី១ ≠ គ.ក ទី២។</p>
+                </div>
+                <div class="pool-actions">
+                  <span class="badge badge-primary" id="eval-pool-count">គណៈកម្មការ៖ 0 នាក់</span>
+                  <span class="badge badge-success" id="eval-eligible-count">គម្រោងអាចវាយតម្លៃបាន៖ 0</span>
+                  <button type="button" id="eval-select-all-btn" class="btn btn-outline btn-sm">ជ្រើសទាំងអស់</button>
+                  <button type="button" id="eval-clear-all-btn" class="btn btn-outline btn-sm">ដកទាំងអស់</button>
+                  <button type="button" id="auto-assign-btn" class="btn btn-primary">⚡ ចាត់តាំងស្វ័យប្រវត្តិ</button>
+                </div>
+              </div>
+              <div id="evaluator-pool-grid" class="pool-grid"></div>
+            </div>
+
+            <!-- Official 8-Column Assignment Table -->
+            <div class="card table-card">
+              <div class="card-section-header">
+                <h3 class="kh-heading section-title">តារាងចាត់តាំងគណៈកម្មការវាយតម្លៃ (អាចប្តូរដោយដៃបាន)</h3>
+              </div>
+              <div class="table-responsive">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>ល.រ</th>
+                      <th>លេខកូដសម្គាល់</th>
+                      <th>មុខវិជ្ជា</th>
+                      <th>ឈ្មោះគ្រូដឹកនាំ</th>
+                      <th>ប្រធានបទ</th>
+                      <th>ការងារគម្រោង</th>
+                      <th>គណៈកម្មការវាយតម្លៃទី១</th>
+                      <th>គណៈកម្មការវាយតម្លៃទី២</th>
+                    </tr>
+                  </thead>
+                  <tbody id="committee-projects-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Workload Summary Panel -->
+            <div class="card table-card">
+              <div class="card-section-header">
+                <h3 class="kh-heading section-title">សេចក្តីសង្ខេបបន្ទុកការងារគណៈកម្មការវាយតម្លៃ (Workload Summary)</h3>
+              </div>
+              <div class="table-responsive">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>ល.រ</th>
+                      <th>ឈ្មោះគណៈកម្មការវាយតម្លៃ</th>
+                      <th>មុខវិជ្ជា</th>
+                      <th>គ.ក វាយតម្លៃទី១</th>
+                      <th>គ.ក វាយតម្លៃទី២</th>
+                      <th>ចំនួនក្លឹបសរុប</th>
+                    </tr>
+                  </thead>
+                  <tbody id="workload-summary-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB B: SUPPORT COMMITTEE ASSIGNMENT -->
+          <div id="committee-tab-support" class="hidden">
+            <div class="card pool-card">
+              <div class="pool-header">
+                <div>
+                  <h3 class="kh-heading section-title">ជ្រើសរើសសមាជិកគណៈកម្មការជួយគាំទ្រ (Support Committee Pool)</h3>
+                  <p class="text-muted small">ជ្រើសរើសសមាជិកសម្រាប់ចុច "បែងចែកស្វ័យប្រវត្តិ" ឬជ្រើសរើសដោយដៃតាមគ្រូដឹកនាំនីមួយៗខាងក្រោម។</p>
+                </div>
+                <div class="pool-actions">
+                  <button type="button" id="load-bt-support-preset-btn" class="btn btn-gold">📥 ផ្ទុកបញ្ជីគណៈកម្មការជួយគាំទ្រ BT (២០២៦-២០២៧)</button>
+                  <button type="button" id="auto-balance-support-btn" class="btn btn-primary">⚡ បែងចែកស្វ័យប្រវត្តិ (Auto-Balance)</button>
+                </div>
+              </div>
+              <div id="support-pool-grid" class="pool-grid"></div>
+            </div>
+
+            <!-- Mentor Assignment Table -->
+            <div class="card table-card">
+              <div class="card-section-header">
+                <h3 class="kh-heading section-title">ចាត់តាំងគណៈកម្មការជួយគាំទ្រតាមគ្រូដឹកនាំ</h3>
+              </div>
+              <div class="table-responsive">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>ល.រ</th>
+                      <th>ឈ្មោះគ្រូដឹកនាំ</th>
+                      <th>មុខវិជ្ជា</th>
+                      <th>ចំនួនក្លឹប</th>
+                      <th>គណៈកម្មការជួយគាំទ្រ</th>
+                    </tr>
+                  </thead>
+                  <tbody id="support-assign-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Official 6-Column Grouped Summary Table -->
+            <div class="card table-card">
+              <div class="card-section-header">
+                <h3 class="kh-heading section-title">តារាងសង្ខេបគណៈកម្មការជួយគាំទ្រ (Official 6-Column Summary)</h3>
+              </div>
+              <div class="table-responsive">
+                <table class="data-table table-bordered">
+                  <thead>
+                    <tr>
+                      <th>ល.រ</th>
+                      <th>ឈ្មោះគ្រូដឹកនាំ</th>
+                      <th>មុខវិជ្ជា</th>
+                      <th>ចំនួន</th>
+                      <th>សរុប</th>
+                      <th>គណៈកម្មការជួយគាំទ្រ</th>
+                    </tr>
+                  </thead>
+                  <tbody id="support-summary-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========== VIEW 6: SCORING WORKSPACE (STEP 2) ========== -->
+        <section id="view-scoring" class="view-section hidden">
+          <div id="scoring-role-banner" class="info-banner scoring-info-bar"></div>
+
+          <div class="stats-grid">
+            <div class="stat-card stat-card-indigo">
+              <div class="stat-label">គម្រោងត្រូវវាយតម្លៃ</div>
+              <div class="stat-value stat-indigo" id="score-stat-total">0</div>
+            </div>
+            <div class="stat-card stat-card-blue">
+              <div class="stat-label">ដាក់ពិន្ទុរួចរាល់ (2/2)</div>
+              <div class="stat-value stat-blue" id="score-stat-done">0</div>
+            </div>
+            <div class="stat-card stat-card-green">
+              <div class="stat-label">ជាប់ (≥ 50)</div>
+              <div class="stat-value stat-green" id="score-stat-pass">0</div>
+            </div>
+            <div class="stat-card stat-card-orange">
+              <div class="stat-label">ធ្លាក់ (&lt; 50)</div>
+              <div class="stat-value stat-orange" id="score-stat-fail">0</div>
+            </div>
+          </div>
+
+          <div class="card toolbar-card">
+            <div class="filters-row">
+              <input type="text" id="scoring-search" class="input-control search-input" placeholder="ស្វែងរកតាម កូដ, ប្រធានបទ, មុខវិជ្ជា..." />
+              <select id="scoring-round" class="input-control">
+                <option value="ជុំទី១">ជុំទី១</option>
+                <option value="ជុំទី២">ជុំទី២</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="card table-card">
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>ចំណាត់ថ្នាក់</th>
+                    <th>កូដ</th>
+                    <th>មុខវិជ្ជា</th>
+                    <th>ប្រធានបទគម្រោង</th>
+                    <th>ការងារគម្រោង</th>
+                    <th>វឌ្ឍនភាព</th>
+                    <th>ពិន្ទុ គ.ក ១</th>
+                    <th>ពិន្ទុ គ.ក ២</th>
+                    <th>មធ្យមភាគ / ចុងក្រោយ</th>
+                    <th>លទ្ធផល</th>
+                    <th>សកម្មភាព</th>
+                  </tr>
+                </thead>
+                <tbody id="scoring-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========== VIEW 7: OFFICIAL REPORTS & EXCEL EXPORT (STEP 3) ========== -->
+        <section id="view-reports" class="view-section hidden">
+          <!-- Report Settings Bar (Hidden on Print) -->
+          <div class="card report-settings-card no-print">
+            <div class="report-settings-header">
+              <div>
+                <h3 class="kh-heading section-title">ការកំណត់ក្បាល និងបាតរបាយការណ៍ផ្លូវការ (Report Settings)</h3>
+                <p class="text-muted small">កែសម្រួលព័ត៌មានខាងក្រោមមុនពេលចុចបោះពុម្ព PDF ឬទាញយក Excel (រក្សាទុកស្វ័យប្រវត្តិ)។</p>
+              </div>
+              <div class="form-actions">
+                <button type="button" id="print-report-btn" class="btn btn-primary">🖨️ បោះពុម្ព PDF</button>
+                <button type="button" id="export-excel-btn" class="btn btn-gold">📥 ទាញយក Excel (.xlsx)</button>
+              </div>
+            </div>
+
+            <div class="form-grid-4">
+              <div class="form-group">
+                <label for="rep-campus">សាខា / ទីតាំង</label>
+                <select id="rep-campus" class="input-control">
+                  <option value="BT">បឹងត្របែក (BT)</option>
+                  <option value="YK">យុគន្ធរ (YK)</option>
+                  <option value="SW">ស៊ីសុវត្ថិ (SW)</option>
+                  <option value="ALL">ទាំងអស់ (All Campuses)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="rep-round">ជុំ (Round)</label>
+                <select id="rep-round" class="input-control">
+                  <option value="ជុំទី១">ជុំទី១</option>
+                  <option value="ជុំទី២">ជុំទី២</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="rep-year">ឆ្នាំសិក្សា</label>
+                <input type="text" id="rep-year" class="input-control" placeholder="២០២៦-២០២៧" />
+              </div>
+              <div class="form-group">
+                <label for="rep-chair-name">ឈ្មោះប្រធានគណៈកម្មការវាយតម្លៃក្លឹប</label>
+                <input type="text" id="rep-chair-name" class="input-control" placeholder="បញ្ចូលឈ្មោះប្រធាន" />
+              </div>
+            </div>
+
+            <div class="form-grid-3">
+              <div class="form-group">
+                <label for="rep-date-picker">📅 ជ្រើសរើសថ្ងៃទីបោះពុម្ព (ប្រតិទិនស្វ័យប្រវត្តិ)</label>
+                <div class="input-with-btn">
+                  <input type="date" id="rep-date-picker" class="input-control" value="2026-12-01" />
+                  <button type="button" id="rep-today-btn" class="btn btn-outline btn-sm">ថ្ងៃនេះ</button>
+                </div>
+              </div>
+              <div class="form-group">
+                <label for="rep-lunar-date">កាលបរិច្ឆេទចន្ទគតិ (Lunar Date - ស្វ័យប្រវត្តិ/កែបាន)</label>
+                <input type="text" id="rep-lunar-date" class="input-control" />
+              </div>
+              <div class="form-group">
+                <label for="rep-solar-date">កាលបរិច្ឆេទសុរិយគតិ (Solar Date - ស្វ័យប្រវត្តិ/កែបាន)</label>
+                <input type="text" id="rep-solar-date" class="input-control" />
+              </div>
+            </div>
+
+            <div class="report-logo-toggles">
+              <span class="small text-muted"><strong>បង្ហាញ Logo លើក្បាលរបាយការណ៍៖</strong></span>
+              <label class="checkbox-label">
+                <input type="checkbox" id="rep-logo-left" checked />
+                Logo ឆ្វេង (<code>BT_Logo.jpeg</code>)
+              </label>
+              <label class="checkbox-label">
+                <input type="checkbox" id="rep-logo-right" checked />
+                Logo ស្តាំ (<code>NGS_Logo.jpeg</code>)
+              </label>
+            </div>
+          </div>
+
+          <!-- 4 Official Report Template Switcher (Hidden on Print) -->
+          <div class="card toolbar-card no-print">
+            <div class="subtab-bar">
+              <button type="button" class="subtab-btn active" data-report-template="report1">១. គណៈកម្មការវាយតម្លៃ (A4 ផ្តេក)</button>
+              <button type="button" class="subtab-btn" data-report-template="report2">២. គណៈកម្មការជួយគាំទ្រ (A4 បញ្ឈរ)</button>
+              <button type="button" class="subtab-btn" data-report-template="report3">៣. គម្រោងតាមមុខវិជ្ជា (A4 បញ្ឈរ)</button>
+              <button type="button" class="subtab-btn" data-report-template="report4">៤. លទ្ធផល និងចំណាត់ថ្នាក់ (A4 ផ្តេក)</button>
+            </div>
+          </div>
+
+          <!-- Live Printable Preview Container -->
+          <div id="report-preview-container" class="report-preview-stage"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PROJECT FORM ==================== -->
+  <div id="project-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <h3 id="project-modal-title" class="kh-heading">ចុះឈ្មោះគម្រោងថ្មី</h3>
+        <button type="button" class="icon-btn modal-close" data-close="project-modal">&times;</button>
+      </div>
+      <form id="project-form" class="modal-body">
+        <input type="hidden" id="proj-id" />
+
+        <div class="form-grid-4">
+          <div class="form-group">
+            <label for="proj-campus">សាខា (Campus) *</label>
+            <select id="proj-campus" class="input-control" required></select>
+          </div>
+          <div class="form-group">
+            <label for="proj-round">ជុំ (Round) *</label>
+            <select id="proj-round" class="input-control" required>
+              <option value="ជុំទី១">ជុំទី១</option>
+              <option value="ជុំទី២">ជុំទី២</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="proj-subject-km">មុខវិជ្ជា (Subject KM) *</label>
+            <select id="proj-subject-km" class="input-control" required></select>
+          </div>
+          <div class="form-group">
+            <label for="proj-subject-en">Subject (EN - Auto)</label>
+            <input type="text" id="proj-subject-en" class="input-control" readonly />
+          </div>
+        </div>
+
+        <div class="form-grid-4">
+          <div class="form-group">
+            <label for="proj-code">កូដគម្រោង (Auto Code)</label>
+            <div class="input-with-btn">
+              <input type="text" id="proj-code" class="input-control" readonly required />
+              <button type="button" id="regen-code-btn" class="btn btn-outline btn-sm" title="បង្កើតកូដឡើងវិញ">↻</button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="proj-type">ប្រភេទគម្រោង (Project Type) *</label>
+            <select id="proj-type" class="input-control" required></select>
+          </div>
+          <div class="form-group">
+            <label for="proj-shortlist">ស្ថានភាពបញ្ជីខ្លី (Short List)</label>
+            <select id="proj-shortlist" class="input-control"></select>
+          </div>
+          <div class="form-group">
+            <label for="proj-eval-status">ការងារគម្រោង (Eval Status)</label>
+            <select id="proj-eval-status" class="input-control"></select>
+          </div>
+        </div>
+
+        <!-- Mentor Section -->
+        <div class="form-section-divider">ព័ត៌មានគ្រូដឹកនាំ (Mentor Information)</div>
+        <div id="admin-mentor-select-wrap" class="form-group hidden">
+          <label for="proj-mentor-select">ជ្រើសរើសគ្រូដឹកនាំពីបញ្ជី (Select Registered Mentor)</label>
+          <select id="proj-mentor-select" class="input-control"></select>
+        </div>
+        <div class="form-grid-4">
+          <div class="form-group">
+            <label for="proj-mentor-km">ឈ្មោះគ្រូ (ខ្មែរ) *</label>
+            <input type="text" id="proj-mentor-km" class="input-control" required />
+          </div>
+          <div class="form-group">
+            <label for="proj-mentor-en">Mentor Name (EN) *</label>
+            <input type="text" id="proj-mentor-en" class="input-control" required placeholder="e.g. Hun Lina" />
+          </div>
+          <div class="form-group">
+            <label for="proj-mentor-gender">ភេទ</label>
+            <select id="proj-mentor-gender" class="input-control">
+              <option value="ប្រុស">ប្រុស</option>
+              <option value="ស្រី">ស្រី</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="proj-mentor-phone">លេខទូរស័ព្ទ</label>
+            <input type="text" id="proj-mentor-phone" class="input-control" placeholder="012 345 678" />
+          </div>
+        </div>
+
+        <!-- Topic & Report -->
+        <div class="form-section-divider">ប្រធានបទ និងឯកសារ (Topic & Report)</div>
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="proj-topic-km">ប្រធានបទគម្រោង (ខ្មែរ) *</label>
+            <input type="text" id="proj-topic-km" class="input-control" required />
+          </div>
+          <div class="form-group">
+            <label for="proj-topic-en">Project Topic (EN)</label>
+            <input type="text" id="proj-topic-en" class="input-control" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="proj-report-link">តំណភ្ជាប់របាយការណ៍ (Report Link - Google Drive / Docs)</label>
+          <input type="url" id="proj-report-link" class="input-control" placeholder="https://docs.google.com/..." />
+        </div>
+
+        <!-- Students Section (1-4) -->
+        <div class="form-section-divider students-header">
+          <span>បញ្ជីសិស្សចូលរួម (១–៤ នាក់) — <strong id="proj-student-count-label">1 នាក់</strong></span>
+          <button type="button" id="add-student-row-btn" class="btn btn-outline btn-sm">+ បន្ថែមសិស្ស</button>
+        </div>
+        <div id="students-container" class="students-container"></div>
+
+        <!-- Completeness Live Indicator -->
+        <div id="proj-completeness-preview" class="completeness-bar"></div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline modal-close" data-close="project-modal">បោះបង់</button>
+          <button type="submit" id="save-project-btn" class="btn btn-primary">រក្សាទុកគម្រោង</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: SCORING (STEP 2) ==================== -->
+  <div id="scoring-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <h3 id="scoring-modal-title" class="kh-heading">វាយតម្លៃ និងដាក់ពិន្ទុគម្រោង</h3>
+        <button type="button" class="icon-btn modal-close" data-close="scoring-modal">&times;</button>
+      </div>
+      <form id="scoring-form" class="modal-body">
+        <input type="hidden" id="score-proj-id" />
+
+        <div id="score-penalty-alert" class="alert alert-danger hidden">
+          ⚠️ <strong>ការដកពិន្ទុ (-20 ពិន្ទុ)៖</strong> គម្រោងនេះមានស្ថានភាព <strong>វាយតម្លៃដក២០ពិន្ទុ</strong>។ ប្រព័ន្ធនឹងដក ២០ ពិន្ទុចេញពីមធ្យមភាគដោយស្វ័យប្រវត្តិ។
+        </div>
+
+        <div id="scoring-project-summary" class="detail-grid"></div>
+
+        <div class="form-group">
+          <label>បញ្ជីសិស្សចូលរួម</label>
+          <div id="scoring-students-list" class="scoring-students-box"></div>
+        </div>
+
+        <div class="form-section-divider">បញ្ចូលពិន្ទុវាយតម្លៃ (0 – 100)</div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="score-slot-select">តួនាទីគណៈកម្មការវាយតម្លៃ</label>
+            <select id="score-slot-select" class="input-control">
+              <option value="1">គណៈកម្មការវាយតម្លៃទី១ (Evaluator 1)</option>
+              <option value="2">គណៈកម្មការវាយតម្លៃទី២ (Evaluator 2)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="score-input-value">ពិន្ទុ (0 – 100) *</label>
+            <input type="number" id="score-input-value" class="input-control" min="0" max="100" step="0.5" required placeholder="ឧ. 82.5" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="score-comment-input">មតិយោបល់ (Comment - Optional)</label>
+          <textarea id="score-comment-input" class="input-control" rows="3" placeholder="សរសេរមតិយោបល់ឬចំណុចកែលម្អសម្រាប់ក្រុមសិស្ស..."></textarea>
+        </div>
+
+        <div id="score-live-preview" class="completeness-bar badge-info"></div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline modal-close" data-close="scoring-modal">បោះបង់</button>
+          <button type="submit" class="btn btn-primary">រក្សាទុកពិន្ទុ (Save Score)</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: DUPLICATE STUDENT WARNING ==================== -->
+  <div id="duplicate-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog modal-md">
+      <div class="modal-header modal-header-danger">
+        <h3 class="kh-heading">⚠️ រកឃើញសិស្សស្ទួនក្នុងសាខា</h3>
+        <button type="button" class="icon-btn modal-close" data-close="duplicate-modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p>មិនអាចរក្សាទុកគម្រោងបានទេ ដោយសារមានឈ្មោះសិស្សដែលបានចុះឈ្មោះរួចហើយនៅក្នុងគម្រោងផ្សេងទៀតនៃសាខាតែមួយ៖</p>
+        <div id="duplicate-list" class="duplicate-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-danger modal-close" data-close="duplicate-modal">យល់ព្រម និងកែសម្រួល</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: USER FORM ==================== -->
+  <div id="user-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog modal-md">
+      <div class="modal-header">
+        <h3 id="user-modal-title" class="kh-heading">បន្ថែមគណនីថ្មី</h3>
+        <button type="button" class="icon-btn modal-close" data-close="user-modal">&times;</button>
+      </div>
+      <form id="user-form" class="modal-body">
+        <input type="hidden" id="usr-id" />
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="usr-name-km">ឈ្មោះ (ខ្មែរ) *</label>
+            <input type="text" id="usr-name-km" class="input-control" required />
+          </div>
+          <div class="form-group">
+            <label for="usr-name-en">Name (English) *</label>
+            <input type="text" id="usr-name-en" class="input-control" required />
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="usr-email">អ៊ីមែល (Email) *</label>
+            <input type="email" id="usr-email" class="input-control" required />
+          </div>
+          <div class="form-group">
+            <label for="usr-password">ពាក្យសម្ងាត់ (Password)</label>
+            <input type="text" id="usr-password" class="input-control" placeholder="ទុកទំនេរដើម្បីរក្សាចាស់ ឬបញ្ចូលថ្មី" />
+          </div>
+        </div>
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label for="usr-gender">ភេទ</label>
+            <select id="usr-gender" class="input-control">
+              <option value="ប្រុស">ប្រុស</option>
+              <option value="ស្រី">ស្រី</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="usr-phone">លេខទូរស័ព្ទ</label>
+            <input type="text" id="usr-phone" class="input-control" />
+          </div>
+          <div class="form-group">
+            <label for="usr-campus">សាខា (Campus) *</label>
+            <select id="usr-campus" class="input-control" required></select>
+          </div>
+        </div>
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label for="usr-subject">មុខវិជ្ជា (Subject)</label>
+            <select id="usr-subject" class="input-control"></select>
+          </div>
+          <div class="form-group">
+            <label for="usr-role">តួនាទីប្រព័ន្ធ (System Role) *</label>
+            <select id="usr-role" class="input-control" required>
+              <option value="mentor">គ្រូដឹកនាំ / គណៈកម្មការ (Mentor)</option>
+              <option value="vice_admin">អនុប្រធានគម្រោង (Vice-Admin)</option>
+              <option value="project_lead">ប្រធានគម្រោង (Project Lead)</option>
+              <option value="system_admin">អ្នកគ្រប់គ្រងប្រព័ន្ធ (System Admin)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="usr-project-title">តួនាទីផ្លូវការក្នុងគម្រោង (Project Title)</label>
+            <input type="text" id="usr-project-title" class="input-control" list="project-title-suggestions" placeholder="ឧ. អនុប្រធានគម្រោង" />
+            <datalist id="project-title-suggestions">
+              <option value="អនុប្រធានគម្រោង"></option>
+              <option value="ប្រធានគម្រោង"></option>
+              <option value="គ្រូដឹកនាំ / គណៈកម្មការ"></option>
+              <option value="គណៈកម្មការវាយតម្លៃ"></option>
+              <option value="គណៈកម្មការជួយគាំទ្រ"></option>
+            </datalist>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline modal-close" data-close="user-modal">បោះបង់</button>
+          <button type="submit" class="btn btn-primary">រក្សាទុកគណនី</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: VIEW PROJECT DETAIL ==================== -->
+  <div id="project-detail-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <h3 id="detail-modal-title" class="kh-heading">ព័ត៌មានលម្អិតគម្រោង</h3>
+        <button type="button" class="icon-btn modal-close" data-close="project-detail-modal">&times;</button>
+      </div>
+      <div id="project-detail-body" class="modal-body"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline modal-close" data-close="project-detail-modal">បិទ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: TWO-STEP DATA RESET / CLEANUP (ADMIN & VICE-ADMIN) ==================== -->
+  <div id="cleanup-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog modal-md">
+      <div class="modal-header modal-header-danger">
+        <h3 class="kh-heading">🧹 សម្អាត / លុបទិន្នន័យ (Two-Step Confirmed)</h3>
+        <button type="button" class="icon-btn modal-close" data-close="cleanup-modal">&times;</button>
+      </div>
+      <form id="cleanup-form" class="modal-body">
+        <div class="form-group">
+          <label for="cleanup-scope">ជំហានទី ១៖ ជ្រើសរើសវិសាលភាពសម្អាត / លុប (Cleanup Scope)</label>
+          <select id="cleanup-scope" class="input-control">
+            <option value="demo">ក) លុបតែទិន្នន័យសាកល្បង (Clear Demo Data Only — រក្សាទិន្នន័យពិត)</option>
+            <option value="selected">ខ) លុបតែគម្រោងដែលបានជ្រើសរើស (Selected Rows Only)</option>
+            <option value="scores">គ) សម្អាតតែពិន្ទុ និងការចាត់តាំងគណៈកម្មការ (Clear Scores &amp; Assignments)</option>
+            <option value="all">ឃ) លុបគម្រោងទាំងអស់ (Delete All Filtered Projects)</option>
+          </select>
+        </div>
+
+        <div id="cleanup-filter-row" class="form-grid-2 hidden">
+          <div class="form-group">
+            <label for="cleanup-campus">សាខា (Campus Filter)</label>
+            <select id="cleanup-campus" class="input-control">
+              <option value="">សាខាទាំងអស់</option>
+              <option value="BT">បឹងត្របែក (BT)</option>
+              <option value="YK">យុគន្ធរ (YK)</option>
+              <option value="SW">ស៊ីសុវត្ថិ (SW)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="cleanup-round">ជុំ (Round Filter)</label>
+            <select id="cleanup-round" class="input-control">
+              <option value="">ជុំទាំងអស់</option>
+              <option value="ជុំទី១">ជុំទី១</option>
+              <option value="ជុំទី២">ជុំទី២</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="cleanup-preview-box" class="alert alert-danger"></div>
+
+        <div class="cleanup-backup-row">
+          <span class="small text-muted">សូមទាញយកឯកសារបម្រុងទុកមុនពេលលុប៖</span>
+          <button type="button" id="cleanup-backup-btn" class="btn btn-gold btn-sm">📥 ទាញយក Excel Backup មុនលុប</button>
+        </div>
+
+        <div class="form-section-divider" style="color:var(--danger);">ជំហានទី ២៖ ការបញ្ជាក់សុវត្ថិភាព (Two-Step Verification)</div>
+
+        <label class="checkbox-label" style="margin-bottom:10px;">
+          <input type="checkbox" id="cleanup-confirm-check" />
+          ខ្ញុំយល់ព្រមថាការលុប/សម្អាតនេះមិនអាចត្រឡប់ក្រោយវិញបានទេ (Non-reversible)
+        </label>
+
+        <div class="form-group">
+          <label for="cleanup-confirm-text">វាយពាក្យ <code>លុបទិន្នន័យ</code> ដើម្បីបើកប៊ូតុងអនុវត្ត៖</label>
+          <input type="text" id="cleanup-confirm-text" class="input-control" placeholder="លុបទិន្នន័យ" autocomplete="off" />
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline modal-close" data-close="cleanup-modal">បោះបង់</button>
+          <button type="submit" id="cleanup-execute-btn" class="btn btn-danger" disabled>អនុវត្តការលុប / សម្អាត</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

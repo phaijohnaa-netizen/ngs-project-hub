@@ -1,0 +1,550 @@
+/**
+ * NGS Project Hub — Step 3: Summary Dashboard, Official Khmer PDF Print Layouts
+ * & Multi-Sheet Excel (.xlsx) Export
+ */
+
+import { isEligibleForEvaluation } from './constants.js';
+import {
+  buildSupportSummaryGroups,
+  computeEvaluatorWorkload,
+  groupMentorsForSupport,
+} from './evaluators.js';
+import { recalculateRanksByRound } from './scoring.js';
+import { formatKhmerDate } from './khmer-date.js';
+
+const REPORT_SETTINGS_KEY = 'ngs_hub_report_settings_v2';
+
+const DEFAULT_KHMER_DATE = formatKhmerDate('2026-12-01');
+
+export const DEFAULT_REPORT_SETTINGS = {
+  campus: 'BT',
+  round: 'ជុំទី១',
+  academicYear: '២០២៦-២០២៧',
+  printDate: '2026-12-01',
+  lunarDate: DEFAULT_KHMER_DATE.lunarDate,
+  solarDate: DEFAULT_KHMER_DATE.solarDate,
+  chairName: 'សុខ វិបុល',
+  showLeftLogo: true,
+  showRightLogo: true,
+};
+
+const CAMPUS_SCHOOL_NAMES = {
+  BT: 'វិទ្យាល័យបឹងត្របែក',
+  YK: 'វិទ្យាល័យព្រះយុគន្ធរ',
+  SW: 'វិទ្យាល័យព្រះស៊ីសុវត្ថិ',
+  ALL: 'សាលារៀនជំនាន់ថ្មី (គ្រប់សាខា)',
+};
+
+export function loadReportSettings() {
+  try {
+    const raw = localStorage.getItem(REPORT_SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_REPORT_SETTINGS };
+    return { ...DEFAULT_REPORT_SETTINGS, ...JSON.parse(raw) };
+  } catch {
+    return { ...DEFAULT_REPORT_SETTINGS };
+  }
+}
+
+export function saveReportSettings(settings) {
+  const merged = { ...DEFAULT_REPORT_SETTINGS, ...settings };
+  localStorage.setItem(REPORT_SETTINGS_KEY, JSON.stringify(merged));
+  return merged;
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Filter projects by campus (BT/YK/SW/ALL) and round, with fresh scoring & ranking.
+ */
+export function getFilteredReportProjects(allProjects = [], settings = DEFAULT_REPORT_SETTINGS) {
+  const ranked = recalculateRanksByRound(allProjects);
+  return ranked.filter((p) => {
+    if (settings.campus && settings.campus !== 'ALL' && p.campus !== settings.campus) return false;
+    if (settings.round && p.round !== settings.round) return false;
+    return true;
+  });
+}
+
+/**
+ * Compute consistent aggregate statistics used across all 4 official reports & Excel export.
+ */
+export function computeReportAggregates(allProjects = [], users = [], supportAssignments = [], settings = DEFAULT_REPORT_SETTINGS) {
+  const projects = getFilteredReportProjects(allProjects, settings);
+  const eligibleProjects = projects.filter((p) => isEligibleForEvaluation(p.evalStatus));
+  const workload = computeEvaluatorWorkload(projects, users, settings.round);
+
+  const mentorRows = groupMentorsForSupport(projects, supportAssignments, settings.round);
+  const supportGroups = buildSupportSummaryGroups(mentorRows);
+  const supportGrandTotal = supportGroups.reduce((sum, g) => sum + g.totalClubs, 0);
+
+  // Breakdown by Subject
+  const subjectMap = new Map();
+  for (const p of projects) {
+    const key = p.subjectKm || 'ផ្សេងៗ';
+    subjectMap.set(key, (subjectMap.get(key) || 0) + 1);
+  }
+  const bySubject = Array.from(subjectMap.entries())
+    .map(([subjectKm, count]) => ({ subjectKm, count }))
+    .sort((a, b) => b.count - a.count || a.subjectKm.localeCompare(b.subjectKm));
+
+  // Breakdown by Project Type
+  const typeMap = new Map();
+  for (const p of projects) {
+    const key = p.projectType || 'ផ្សេងៗ';
+    typeMap.set(key, (typeMap.get(key) || 0) + 1);
+  }
+  const byProjectType = Array.from(typeMap.entries())
+    .map(([projectType, count]) => ({ projectType, count }))
+    .sort((a, b) => b.count - a.count || a.projectType.localeCompare(b.projectType));
+
+  // Results & Ranking (sorted by rank ascending, unscored at bottom)
+  const sortedResults = [...projects].sort((a, b) => {
+    if (a.rank !== null && b.rank !== null) return a.rank - b.rank;
+    if (a.rank !== null) return -1;
+    if (b.rank !== null) return 1;
+    return (a.code || '').localeCompare(b.code || '');
+  });
+
+  const scoredCount = projects.filter((p) => p.finalScore !== null).length;
+  const passedCount = projects.filter((p) => p.result === 'ជាប់').length;
+  const failedCount = projects.filter((p) => p.result === 'ធ្លាក់').length;
+  const passRate = scoredCount > 0 ? Number(((passedCount / scoredCount) * 100).toFixed(1)) : 0;
+
+  return {
+    projects,
+    eligibleProjects,
+    workload,
+    mentorRows,
+    supportGroups,
+    supportGrandTotal,
+    bySubject,
+    byProjectType,
+    sortedResults,
+    summary: {
+      totalClubs: projects.length,
+      eligibleClubs: eligibleProjects.length,
+      scoredCount,
+      passedCount,
+      failedCount,
+      passRate,
+    },
+  };
+}
+
+// ==================== OFFICIAL HEADER & SIGNATURE FOOTER ====================
+function renderOfficialHeader(reportTitle, settings) {
+  const schoolName = CAMPUS_SCHOOL_NAMES[settings.campus] || CAMPUS_SCHOOL_NAMES.BT;
+  const leftLogoHtml = settings.showLeftLogo
+    ? `<img src="BT_Logo.jpeg" alt="School Logo" class="report-header-logo" onerror="this.style.display='none'" />`
+    : '';
+  const rightLogoHtml = settings.showRightLogo
+    ? `<img src="NGS_Logo.jpeg" alt="NGS Logo" class="report-header-logo" onerror="this.style.display='none'" />`
+    : '';
+
+  return `
+    <div class="official-doc-header">
+      <div class="official-kingdom">
+        <div class="official-moul kingdom-title">ព្រះរាជាណាចក្រកម្ពុជា</div>
+        <div class="official-moul motto-title">ជាតិ សាសនា ព្រះមហាក្សត្រ</div>
+        <div class="motto-ornament">❖ ❖ ❖</div>
+      </div>
+
+      <div class="official-org-row">
+        <div class="official-org-left">
+          ${leftLogoHtml}
+          <div class="official-org-text">
+            <div>មន្ទីរអប់រំ យុវជន និងកីឡា</div>
+            <div><strong>${escapeHtml(schoolName)}</strong></div>
+            <div>សាលារៀនជំនាន់ថ្មី (NGS)</div>
+          </div>
+        </div>
+        <div class="official-org-right">
+          ${rightLogoHtml}
+        </div>
+      </div>
+
+      <div class="official-report-title-block">
+        <div class="official-moul report-main-title">${escapeHtml(reportTitle)}</div>
+        <div class="report-sub-meta">
+          ${escapeHtml(settings.round || 'ជុំទី១')} • ឆ្នាំសិក្សា ${escapeHtml(settings.academicYear || '២០២៦-២០២៧')}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderOfficialFooter(settings) {
+  return `
+    <div class="official-doc-footer">
+      <div class="sig-col sig-left">
+        <div class="sig-line">បានឃើញ និងឯកភាព</div>
+        <div class="sig-role"><strong>ជ.គណៈគ្រប់គ្រងសាលារៀនជំនាន់ថ្មី</strong></div>
+        <div class="sig-space"></div>
+      </div>
+      <div class="sig-col sig-right">
+        <div class="sig-date">${escapeHtml(settings.lunarDate || '')}</div>
+        <div class="sig-date">${escapeHtml(settings.solarDate || '')}</div>
+        <div class="sig-role"><strong>ប្រធានគណៈកម្មការវាយតម្លៃក្លឹប</strong></div>
+        <div class="sig-space"></div>
+        <div class="sig-name">${escapeHtml(settings.chairName || '')}</div>
+      </div>
+    </div>
+  `;
+}
+
+// ==================== 4 OFFICIAL PRINTABLE TEMPLATES ====================
+export function getTemplateOrientation(templateId) {
+  return templateId === 'report1' || templateId === 'report4' ? 'landscape' : 'portrait';
+}
+
+export function renderOfficialReportHtml(templateId, allProjects, users, supportAssignments, settings) {
+  const agg = computeReportAggregates(allProjects, users, supportAssignments, settings);
+  const orientation = getTemplateOrientation(templateId);
+
+  let bodyHtml = '';
+  let title = '';
+
+  if (templateId === 'report1') {
+    title = 'បញ្ជីគណៈកម្មការវាយតម្លៃការងារគម្រោង';
+    const rows = agg.eligibleProjects
+      .map(
+        (p, idx) => `
+        <tr>
+          <td class="text-center">${idx + 1}</td>
+          <td class="text-center"><strong>${escapeHtml(p.code)}</strong></td>
+          <td>${escapeHtml(p.subjectKm)}</td>
+          <td>${escapeHtml(p.mentorNameKm || p.mentorNameEn)}</td>
+          <td>${escapeHtml(p.topicKm || p.topicEn || '-')}</td>
+          <td class="text-center">${escapeHtml(p.evalStatus)}</td>
+          <td>${escapeHtml(p.evaluator1Name || '-')}</td>
+          <td>${escapeHtml(p.evaluator2Name || '-')}</td>
+        </tr>`
+      )
+      .join('');
+
+    const workloadRows = agg.workload
+      .map(
+        (w, i) => `
+        <tr>
+          <td class="text-center">${i + 1}</td>
+          <td>${escapeHtml(w.nameKm)}</td>
+          <td class="text-center"><strong>${w.totalClubs}</strong></td>
+        </tr>`
+      )
+      .join('');
+
+    bodyHtml = `
+      <table class="official-table">
+        <thead>
+          <tr>
+            <th style="width:42px;">ល.រ</th>
+            <th style="width:92px;">លេខកូដសម្គាល់</th>
+            <th style="width:110px;">មុខវិជ្ជា</th>
+            <th style="width:120px;">ឈ្មោះគ្រូដឹកនាំ</th>
+            <th>ប្រធានបទ</th>
+            <th style="width:120px;">ការងារគម្រោង</th>
+            <th style="width:125px;">គណៈកម្មការវាយតម្លៃទី១</th>
+            <th style="width:125px;">គណៈកម្មការវាយតម្លៃទី២</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows || '<tr><td colspan="8" class="text-center">មិនមានគម្រោងអាចវាយតម្លៃបានទេ</td></tr>'}
+        </tbody>
+      </table>
+
+      <div class="official-subtable-wrap">
+        <div class="official-subtable-title">សេចក្តីសង្ខេបបន្ទុកការងារគណៈកម្មការវាយតម្លៃ</div>
+        <table class="official-table official-table-compact">
+          <thead>
+            <tr>
+              <th style="width:50px;">ល.រ</th>
+              <th>ឈ្មោះគណៈកម្មការ</th>
+              <th style="width:120px;">ចំនួនក្លឹប</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${workloadRows || '<tr><td colspan="3" class="text-center">មិនទាន់មានការចាត់តាំង</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    `;
+  } else if (templateId === 'report2') {
+    title = 'បញ្ជីគណៈកម្មការជួយគាំទ្រការងារគម្រោង';
+    let rowNum = 1;
+    const groupBodies = agg.supportGroups
+      .map(
+        (g) => `
+        <tbody class="committee-group-tbody">
+          ${g.mentors
+            .map(
+              (m, i) => `
+              <tr>
+                <td class="text-center col-center">${rowNum++}</td>
+                <td>${escapeHtml(m.mentorNameKm)}</td>
+                <td>${escapeHtml(m.subjectKm)}</td>
+                <td class="text-center col-center">${m.clubCount}</td>
+                ${i === 0 ? `<td rowspan="${g.mentors.length}" class="text-center col-center group-cell"><strong>${g.totalClubs}</strong></td>` : ''}
+                ${i === 0 ? `<td rowspan="${g.mentors.length}" class="text-center col-center group-cell support-committee-col"><strong>${escapeHtml(g.supportCommitteeName)}</strong></td>` : ''}
+              </tr>`
+            )
+            .join('')}
+        </tbody>`
+      )
+      .join('');
+
+    bodyHtml = `
+      <table class="official-table official-table-support">
+        <thead>
+          <tr>
+            <th style="width:7%;">ល.រ</th>
+            <th style="width:24%;">ឈ្មោះគ្រូដឹកនាំ</th>
+            <th style="width:21%;">មុខវិជ្ជា</th>
+            <th style="width:9%;">ចំនួន</th>
+            <th style="width:9%;">សរុប</th>
+            <th style="width:30%;">គណៈកម្មការជួយគាំទ្រ</th>
+          </tr>
+        </thead>
+        ${groupBodies || '<tbody><tr><td colspan="6" class="text-center">មិនមានទិន្នន័យ</td></tr></tbody>'}
+        <tbody class="grand-total-tbody">
+          <tr class="grand-total-row">
+            <td colspan="3" class="text-right"><strong>សរុបរួម</strong></td>
+            <td class="text-center col-center"><strong>${agg.supportGrandTotal}</strong></td>
+            <td class="text-center col-center"><strong>${agg.supportGrandTotal}</strong></td>
+            <td class="text-center col-center"></td>
+          </tr>
+        </tbody>
+      </table>
+    `;
+  } else if (templateId === 'report3') {
+    title = 'ស្ថិតិការងារគម្រោងតាមមុខវិជ្ជា';
+    const rows = agg.bySubject
+      .map(
+        (s, idx) => `
+        <tr>
+          <td class="text-center">${idx + 1}</td>
+          <td>${escapeHtml(s.subjectKm)}</td>
+          <td class="text-center"><strong>${s.count}</strong></td>
+        </tr>`
+      )
+      .join('');
+
+    bodyHtml = `
+      <table class="official-table">
+        <thead>
+          <tr>
+            <th style="width:60px;">ល.រ</th>
+            <th>ប្រភេទការងារគម្រោង(មុខវិជ្ជា)</th>
+            <th style="width:140px;">ចំនួនក្លឹប</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows || '<tr><td colspan="3" class="text-center">មិនមានទិន្នន័យ</td></tr>'}
+          <tr class="grand-total-row">
+            <td colspan="2" class="text-right"><strong>សរុប</strong></td>
+            <td class="text-center"><strong>${agg.summary.totalClubs}</strong></td>
+          </tr>
+        </tbody>
+      </table>
+    `;
+  } else {
+    title = 'បញ្ជីលទ្ធផល និងចំណាត់ថ្នាក់សរុបការងារគម្រោង';
+    const rows = agg.sortedResults
+      .map(
+        (p, idx) => `
+        <tr>
+          <td class="text-center">${idx + 1}</td>
+          <td class="text-center"><strong>${escapeHtml(p.code)}</strong></td>
+          <td>${escapeHtml(p.subjectKm)}</td>
+          <td>${escapeHtml(p.mentorNameKm || p.mentorNameEn)}</td>
+          <td>${escapeHtml(p.topicKm || p.topicEn || '-')}</td>
+          <td>${escapeHtml(p.projectType || '-')}</td>
+          <td class="text-center">${p.students?.length || 0}</td>
+          <td class="text-center">${p.score1 !== null ? p.score1 : '-'}</td>
+          <td class="text-center">${p.score2 !== null ? p.score2 : '-'}</td>
+          <td class="text-center">${p.penalty ? `-${p.penalty}` : '0'}</td>
+          <td class="text-center"><strong>${p.finalScore !== null ? p.finalScore : '-'}</strong></td>
+          <td class="text-center"><strong>${escapeHtml(p.result || '-')}</strong></td>
+          <td class="text-center"><strong>${p.rank !== null ? p.rank : '-'}</strong></td>
+        </tr>`
+      )
+      .join('');
+
+    const typeBreakdownHtml = agg.byProjectType
+      .map((t) => `<span class="report-type-pill">${escapeHtml(t.projectType)}: <strong>${t.count}</strong></span>`)
+      .join('');
+
+    bodyHtml = `
+      <table class="official-table official-table-dense">
+        <thead>
+          <tr>
+            <th style="width:36px;">ល.រ</th>
+            <th style="width:76px;">លេខកូដ</th>
+            <th style="width:92px;">មុខវិជ្ជា</th>
+            <th style="width:100px;">គ្រូដឹកនាំ</th>
+            <th>ប្រធានបទ</th>
+            <th style="width:92px;">ប្រភេទ</th>
+            <th style="width:52px;">សិស្ស</th>
+            <th style="width:56px;">ពិន្ទុទី១</th>
+            <th style="width:56px;">ពិន្ទុទី២</th>
+            <th style="width:56px;">ដកពិន្ទុ</th>
+            <th style="width:62px;">ពិន្ទុសរុប</th>
+            <th style="width:68px;">លទ្ធផល</th>
+            <th style="width:64px;">ចំណាត់ថ្នាក់</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows || '<tr><td colspan="13" class="text-center">មិនមានទិន្នន័យ</td></tr>'}
+        </tbody>
+      </table>
+
+      <div class="report-summary-box">
+        <div class="report-summary-metrics">
+          <span>ក្លឹបសរុប៖ <strong>${agg.summary.totalClubs}</strong></span>
+          <span>បានវាយតម្លៃ៖ <strong>${agg.summary.scoredCount}</strong></span>
+          <span>ជាប់ (≥50)៖ <strong class="text-success">${agg.summary.passedCount}</strong></span>
+          <span>ធ្លាក់ (&lt;50)៖ <strong class="text-danger">${agg.summary.failedCount}</strong></span>
+          <span>អត្រាជាប់៖ <strong>${agg.summary.passRate}%</strong></span>
+        </div>
+        <div class="report-type-breakdown">
+          <strong>បែងចែកតាមប្រភេទគម្រោង៖</strong> ${typeBreakdownHtml || '-'}
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="official-paper paper-${orientation}">
+      ${renderOfficialHeader(title, settings)}
+      ${bodyHtml}
+      ${renderOfficialFooter(settings)}
+    </div>
+  `;
+}
+
+// ==================== MULTI-SHEET EXCEL EXPORT (.xlsx) ====================
+
+/**
+ * Build the 4-sheet workbook object (pure helper so it can be unit-tested in Node & downloaded in browser).
+ */
+export function buildMultiSheetWorkbook(allProjects, users, supportAssignments, settings) {
+  if (!window.XLSX) {
+    throw new Error('មិនអាចផ្ទុកបណ្ណាល័យ SheetJS (XLSX) បានទេ។');
+  }
+
+  const agg = computeReportAggregates(allProjects, users, supportAssignments, settings);
+  const wb = window.XLSX.utils.book_new();
+
+  // Sheet 1: បញ្ជីចុះឈ្មោះ និងលទ្ធផល
+  const s1Header = [
+    'ល.រ', 'លេខកូដ', 'សាខា', 'ជុំ', 'មុខវិជ្ជា (KM)', 'Subject (EN)',
+    'គ្រូដឹកនាំ (KM)', 'Mentor (EN)', 'ប្រធានបទ (KM)', 'Topic (EN)',
+    'ប្រភេទគម្រោង', 'សិស្សចូលរួម', 'ចំនួនសិស្ស', 'ការងារគម្រោង',
+    'គ.ក ទី១', 'ពិន្ទុទី១', 'គ.ក ទី២', 'ពិន្ទុទី២',
+    'មធ្យមភាគ', 'ដកពិន្ទុ', 'ពិន្ទុសរុប', 'លទ្ធផល', 'ចំណាត់ថ្នាក់', 'Link របាយការណ៍',
+  ];
+  const s1Rows = [
+    s1Header,
+    ...agg.sortedResults.map((p, idx) => [
+      idx + 1, p.code, p.campus, p.round, p.subjectKm, p.subjectEn,
+      p.mentorNameKm, p.mentorNameEn, p.topicKm, p.topicEn,
+      p.projectType,
+      (p.students || []).map((s) => `${s.nameKm || s.nameEn} (${s.className || '-'})`).join('; '),
+      p.students?.length || 0,
+      p.evalStatus,
+      p.evaluator1Name || '', p.score1 ?? '',
+      p.evaluator2Name || '', p.score2 ?? '',
+      p.rawAverage ?? '', p.penalty || 0, p.finalScore ?? '',
+      p.result || '', p.rank ?? '', p.reportLink || '',
+    ]),
+  ];
+  const ws1 = window.XLSX.utils.aoa_to_sheet(s1Rows);
+  ws1['!cols'] = [
+    { wch: 5 }, { wch: 12 }, { wch: 7 }, { wch: 8 }, { wch: 18 }, { wch: 18 },
+    { wch: 18 }, { wch: 16 }, { wch: 32 }, { wch: 28 },
+    { wch: 16 }, { wch: 32 }, { wch: 9 }, { wch: 18 },
+    { wch: 16 }, { wch: 9 }, { wch: 16 }, { wch: 9 },
+    { wch: 10 }, { wch: 9 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 28 },
+  ];
+  window.XLSX.utils.book_append_sheet(wb, ws1, 'បញ្ជីចុះឈ្មោះ និងលទ្ធផល');
+
+  // Sheet 2: គណៈកម្មការវាយតម្លៃ
+  const s2Rows = [
+    ['ល.រ', 'លេខកូដសម្គាល់', 'មុខវិជ្ជា', 'ឈ្មោះគ្រូដឹកនាំ', 'ប្រធានបទ', 'ការងារគម្រោង', 'គណៈកម្មការវាយតម្លៃទី១', 'គណៈកម្មការវាយតម្លៃទី២'],
+    ...agg.eligibleProjects.map((p, idx) => [
+      idx + 1, p.code, p.subjectKm, p.mentorNameKm, p.topicKm || p.topicEn,
+      p.evalStatus, p.evaluator1Name || '', p.evaluator2Name || '',
+    ]),
+    [],
+    ['សេចក្តីសង្ខេបបន្ទុកការងារគណៈកម្មការវាយតម្លៃ'],
+    ['ល.រ', 'ឈ្មោះគណៈកម្មការ', 'មុខវិជ្ជា', 'គ.ក ទី១', 'គ.ក ទី២', 'ចំនួនក្លឹបសរុប'],
+    ...agg.workload.map((w, idx) => [
+      idx + 1, w.nameKm, w.subjectKm, w.eval1Count, w.eval2Count, w.totalClubs,
+    ]),
+  ];
+  const ws2 = window.XLSX.utils.aoa_to_sheet(s2Rows);
+  ws2['!cols'] = [{ wch: 6 }, { wch: 14 }, { wch: 18 }, { wch: 18 }, { wch: 34 }, { wch: 18 }, { wch: 20 }, { wch: 20 }];
+  window.XLSX.utils.book_append_sheet(wb, ws2, 'គណៈកម្មការវាយតម្លៃ');
+
+  // Sheet 3: គណៈកម្មការជួយគាំទ្រ
+  let s3Idx = 1;
+  const s3Rows = [
+    ['ល.រ', 'ឈ្មោះគ្រូដឹកនាំ', 'មុខវិជ្ជា', 'ចំនួន', 'សរុប', 'គណៈកម្មការជួយគាំទ្រ'],
+  ];
+  for (const g of agg.supportGroups) {
+    g.mentors.forEach((m, i) => {
+      s3Rows.push([
+        s3Idx++, m.mentorNameKm, m.subjectKm, m.clubCount,
+        i === 0 ? g.totalClubs : '',
+        i === 0 ? g.supportCommitteeName : '',
+      ]);
+    });
+  }
+  s3Rows.push(['', '', 'សរុបរួម', agg.supportGrandTotal, agg.supportGrandTotal, '']);
+  const ws3 = window.XLSX.utils.aoa_to_sheet(s3Rows);
+  ws3['!cols'] = [{ wch: 6 }, { wch: 22 }, { wch: 20 }, { wch: 10 }, { wch: 10 }, { wch: 24 }];
+  window.XLSX.utils.book_append_sheet(wb, ws3, 'គណៈកម្មការជួយគាំទ្រ');
+
+  // Sheet 4: ស្ថិតិសរុប
+  const s4Rows = [
+    ['ស្ថិតិសរុបការងារគម្រោង — NGS Project Hub'],
+    ['សាខា', settings.campus, 'ជុំ', settings.round, 'ឆ្នាំសិក្សា', settings.academicYear],
+    ['ក្លឹបសរុប', agg.summary.totalClubs, 'ជាប់', agg.summary.passedCount, 'ធ្លាក់', agg.summary.failedCount, 'អត្រាជាប់ (%)', agg.summary.passRate],
+    [],
+    ['១. ស្ថិតិតាមមុខវិជ្ជា'],
+    ['ល.រ', 'មុខវិជ្ជា', 'ចំនួនក្លឹប'],
+    ...agg.bySubject.map((s, i) => [i + 1, s.subjectKm, s.count]),
+    ['', 'សរុប', agg.summary.totalClubs],
+    [],
+    ['២. ស្ថិតិតាមប្រភេទគម្រោង'],
+    ['ល.រ', 'ប្រភេទគម្រោង', 'ចំនួនក្លឹប'],
+    ...agg.byProjectType.map((t, i) => [i + 1, t.projectType, t.count]),
+    ['', 'សរុប', agg.summary.totalClubs],
+    [],
+    ['៣. ស្ថិតិតាមគ្រូដឹកនាំ'],
+    ['ល.រ', 'ឈ្មោះគ្រូដឹកនាំ', 'មុខវិជ្ជា', 'ចំនួនក្លឹប'],
+    ...agg.mentorRows.map((m, i) => [i + 1, m.mentorNameKm, m.subjectKm, m.clubCount]),
+    ['', '', 'សរុប', agg.supportGrandTotal],
+  ];
+  const ws4 = window.XLSX.utils.aoa_to_sheet(s4Rows);
+  ws4['!cols'] = [{ wch: 8 }, { wch: 26 }, { wch: 20 }, { wch: 14 }, { wch: 12 }, { wch: 14 }, { wch: 14 }, { wch: 12 }];
+  window.XLSX.utils.book_append_sheet(wb, ws4, 'ស្ថិតិសរុប');
+
+  const safeCampus = settings.campus || 'ALL';
+  const safeRound = (settings.round || 'ជុំទី១').replace(/\s+/g, '');
+  const filename = `NGS_Project_Hub_${safeCampus}_${safeRound}.xlsx`;
+
+  return { workbook: wb, filename };
+}
+
+export function exportFullExcelWorkbook(allProjects, users, supportAssignments, settings) {
+  const { workbook, filename } = buildMultiSheetWorkbook(allProjects, users, supportAssignments, settings);
+  window.XLSX.writeFile(workbook, filename);
+  return filename;
+}

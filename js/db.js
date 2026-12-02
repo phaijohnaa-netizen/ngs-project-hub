@@ -1,0 +1,829 @@
+/**
+ * NGS Project Hub — Cloud Firestore & Local Cache Storage Adapter
+ *
+ * - Maps logical collections to Firestore collections:
+ *     projects -> ngs_projects
+ *     users    -> ngs_users
+ *     settings -> ngs_settings
+ *     support  -> ngs_support
+ * - Caches Firestore reads in memory + localStorage to stay well within Spark daily read limits.
+ * - Supports one-click chunked writeBatch migration of localStorage data to Firestore (system_admin only).
+ * - Uses a Secondary Firebase App instance to provision new Firebase Auth users without logging out system_admin.
+ */
+
+import {
+  FIREBASE_CDN_BASE,
+  firebaseConfig,
+  hasRealFirebaseKey,
+  isUsingDemoMode,
+} from './firebase-config.js';
+
+export const SYSTEM_OWNER_EMAIL = 'phaijohnaa@gmail.com';
+
+export const FIRESTORE_COLLECTIONS = {
+  projects: 'ngs_projects',
+  users: 'ngs_users',
+  settings: 'ngs_settings',
+  support: 'ngs_support',
+};
+
+const STORAGE_KEYS = {
+  users: 'ngs_hub_users_v2',
+  projects: 'ngs_hub_projects_v2',
+  settings: 'ngs_hub_settings_v2',
+  support: 'ngs_hub_support_v2',
+};
+
+const CLOUD_CACHE_KEYS = {
+  users: 'ngs_hub_cloud_cache_users_v1',
+  projects: 'ngs_hub_cloud_cache_projects_v1',
+  settings: 'ngs_hub_cloud_cache_settings_v1',
+  support: 'ngs_hub_cloud_cache_support_v1',
+};
+
+export const DEFAULT_DEMO_USERS = [
+  {
+    id: 'usr_sysadmin_01',
+    email: 'phaijohnaa@gmail.com',
+    passcode: 'admin123',
+    nameKm: 'ផៃ ចន',
+    nameEn: 'Phai John',
+    gender: 'ប្រុស',
+    phone: '012 888 999',
+    subjectKm: 'គណិតវិទ្យា',
+    campus: 'BT',
+    role: 'system_admin',
+    projectTitle: 'អនុប្រធានគម្រោង',
+  },
+  {
+    id: 'usr_lead_01',
+    email: 'lead@ngs.edu.kh',
+    passcode: 'lead123',
+    nameKm: 'សុខ វិបុល',
+    nameEn: 'Sok Vibol',
+    gender: 'ប្រុស',
+    phone: '012 777 888',
+    subjectKm: 'ព័ត៌មានវិទ្យា',
+    campus: 'BT',
+    role: 'project_lead',
+    projectTitle: 'ប្រធានគម្រោង',
+  },
+  {
+    id: 'usr_vice_01',
+    email: 'vice@ngs.edu.kh',
+    passcode: 'vice123',
+    nameKm: 'ចាន់ សុភា',
+    nameEn: 'Chan Sophea',
+    gender: 'ស្រី',
+    phone: '017 777 666',
+    subjectKm: 'គណិតវិទ្យា',
+    campus: 'BT',
+    role: 'vice_admin',
+    projectTitle: 'អនុប្រធានគម្រោង',
+  },
+  {
+    id: 'usr_mentor_01',
+    email: 'mentor@ngs.edu.kh',
+    passcode: 'mentor123',
+    nameKm: 'ហ៊ុន លីណា',
+    nameEn: 'Hun Lina',
+    gender: 'ស្រី',
+    phone: '096 555 444',
+    subjectKm: 'Bakery',
+    campus: 'BT',
+    role: 'mentor',
+    projectTitle: 'គ្រូដឹកនាំ / គណៈកម្មការ',
+  },
+  {
+    id: 'usr_mentor_02',
+    email: 'samnang@ngs.edu.kh',
+    passcode: 'mentor123',
+    nameKm: 'គង់ សំណាង',
+    nameEn: 'Kong Samnang',
+    gender: 'ប្រុស',
+    phone: '012 333 444',
+    subjectKm: 'រូបវិទ្យា',
+    campus: 'BT',
+    role: 'mentor',
+    projectTitle: 'គ្រូដឹកនាំ / គណៈកម្មការ',
+  },
+  {
+    id: 'usr_mentor_03',
+    email: 'dany@ngs.edu.kh',
+    passcode: 'mentor123',
+    nameKm: 'តាន់ ដានី',
+    nameEn: 'Tan Dany',
+    gender: 'ស្រី',
+    phone: '015 222 888',
+    subjectKm: 'គីមីវិទ្យា',
+    campus: 'BT',
+    role: 'mentor',
+    projectTitle: 'គ្រូដឹកនាំ / គណៈកម្មការ',
+  },
+  {
+    id: 'usr_mentor_04',
+    email: 'ratha@ngs.edu.kh',
+    passcode: 'mentor123',
+    nameKm: 'ម៉ៅ រដ្ឋា',
+    nameEn: 'Mao Ratha',
+    gender: 'ប្រុស',
+    phone: '011 456 789',
+    subjectKm: 'ជីវវិទ្យា',
+    campus: 'BT',
+    role: 'mentor',
+    projectTitle: 'គ្រូដឹកនាំ / គណៈកម្មការ',
+  },
+  {
+    id: 'usr_mentor_05',
+    email: 'bopha@ngs.edu.kh',
+    passcode: 'mentor123',
+    nameKm: 'លឹម បុប្ផា',
+    nameEn: 'Lim Bopha',
+    gender: 'ស្រី',
+    phone: '092 654 321',
+    subjectKm: 'ភាសាអង់គ្លេស',
+    campus: 'BT',
+    role: 'mentor',
+    projectTitle: 'គ្រូដឹកនាំ / គណៈកម្មការ',
+  },
+  {
+    id: 'usr_mentor_06',
+    email: 'pisey@ngs.edu.kh',
+    passcode: 'mentor123',
+    nameKm: 'នុត ពិសី',
+    nameEn: 'Nut Pisey',
+    gender: 'ស្រី',
+    phone: '089 112 233',
+    subjectKm: 'អក្សរសាស្រ្តខ្មែរ',
+    campus: 'BT',
+    role: 'mentor',
+    projectTitle: 'គ្រូដឹកនាំ / គណៈកម្មការ',
+  },
+];
+
+const DEFAULT_DEMO_SETTINGS = {
+  id: 'registration',
+  isOpen: true,
+  deadline: '',
+  updatedAt: new Date().toISOString(),
+  updatedBy: 'ផៃ ចន',
+};
+
+function makeDemoProject(p) {
+  return {
+    round: 'ជុំទី១',
+    evalStatus: 'វាយតម្លៃបាន',
+    evaluator1Id: '',
+    evaluator1Name: '',
+    evaluator2Id: '',
+    evaluator2Name: '',
+    score1: null,
+    comment1: '',
+    score2: null,
+    comment2: '',
+    rawAverage: null,
+    penalty: p.evalStatus === 'វាយតម្លៃដក២០ពិន្ទុ' ? 20 : 0,
+    finalScore: null,
+    result: '',
+    rank: null,
+    reportLink: '',
+    shortList: 'រង់ចាំពិនិត្យ',
+    isComplete: true,
+    updatedAt: new Date().toISOString(),
+    ...p,
+    studentCount: p.students.length,
+  };
+}
+
+const DEFAULT_DEMO_PROJECTS = [
+  makeDemoProject({
+    id: 'prj_demo_01',
+    campus: 'BT',
+    code: 'Ba-HL-01',
+    subjectKm: 'Bakery',
+    subjectEn: 'Bakery',
+    mentorId: 'usr_mentor_01',
+    mentorNameKm: 'ហ៊ុន លីណា',
+    mentorNameEn: 'Hun Lina',
+    mentorGender: 'ស្រី',
+    mentorPhone: '096 555 444',
+    topicKm: 'ការផលិតនំប៉័ងសុខភាពពីម្សៅអង្ករសម្រូប',
+    topicEn: 'Healthy Brown Rice Flour Bread Production',
+    projectType: 'ដុតនំ',
+    students: [
+      { nameKm: 'លី សុខជា', nameEn: 'Ly Sokchea', gender: 'ស្រី', className: '11A' },
+      { nameKm: 'កែវ ដារ៉ា', nameEn: 'Keo Dara', gender: 'ប្រុស', className: '11A' },
+    ],
+    evalStatus: 'វាយតម្លៃបាន',
+    evaluator1Id: 'usr_mentor_02',
+    evaluator1Name: 'គង់ សំណាង',
+    evaluator2Id: 'usr_mentor_03',
+    evaluator2Name: 'តាន់ ដានី',
+  }),
+  makeDemoProject({
+    id: 'prj_demo_02',
+    campus: 'BT',
+    code: 'Ba-HL-02',
+    subjectKm: 'Bakery',
+    subjectEn: 'Bakery',
+    mentorId: 'usr_mentor_01',
+    mentorNameKm: 'ហ៊ុន លីណា',
+    mentorNameEn: 'Hun Lina',
+    mentorGender: 'ស្រី',
+    mentorPhone: '096 555 444',
+    topicKm: 'នំឃុកឃីស្លឹកតើយធម្មជាតិគ្មានជាតិស្ករ',
+    topicEn: 'Sugar-Free Natural Pandan Cookies',
+    projectType: 'ដុតនំ',
+    students: [
+      { nameKm: 'សុខ ចន្ទ្រា', nameEn: 'Sok Chantrea', gender: 'ស្រី', className: '10B' },
+    ],
+    evalStatus: 'វាយតម្លៃដក២០ពិន្ទុ',
+    evaluator1Id: 'usr_vice_01',
+    evaluator1Name: 'ចាន់ សុភា',
+    evaluator2Id: 'usr_mentor_04',
+    evaluator2Name: 'ម៉ៅ រដ្ឋា',
+  }),
+  makeDemoProject({
+    id: 'prj_demo_03',
+    campus: 'BT',
+    code: 'It-SV-01',
+    subjectKm: 'ព័ត៌មានវិទ្យា',
+    subjectEn: 'Information technology',
+    mentorId: 'usr_lead_01',
+    mentorNameKm: 'សុខ វិបុល',
+    mentorNameEn: 'Sok Vibol',
+    mentorGender: 'ប្រុស',
+    mentorPhone: '012 777 888',
+    topicKm: 'ប្រព័ន្ធស្រោចដំណាំស្វ័យប្រវត្តិប្រើ IoT',
+    topicEn: 'Smart IoT Automated Plant Watering System',
+    projectType: 'ផលិតផល',
+    students: [
+      { nameKm: 'ផាន់ មករា', nameEn: 'Phan Makara', gender: 'ប្រុស', className: '12B' },
+      { nameKm: 'ហេង សុវណ្ណ', nameEn: 'Heng Sovann', gender: 'ប្រុស', className: '12B' },
+    ],
+    shortList: 'ជាប់បញ្ជីខ្លី',
+    evalStatus: 'វាយតម្លៃបាន',
+    evaluator1Id: 'usr_mentor_01',
+    evaluator1Name: 'ហ៊ុន លីណា',
+    evaluator2Id: 'usr_mentor_02',
+    evaluator2Name: 'គង់ សំណាង',
+  }),
+  makeDemoProject({
+    id: 'prj_demo_04',
+    campus: 'BT',
+    code: 'Ph-KS-01',
+    subjectKm: 'រូបវិទ្យា',
+    subjectEn: 'Physics',
+    mentorId: 'usr_mentor_02',
+    mentorNameKm: 'គង់ សំណាង',
+    mentorNameEn: 'Kong Samnang',
+    mentorGender: 'ប្រុស',
+    mentorPhone: '012 333 444',
+    topicKm: 'ឧបករណ៍វាស់សំណើមដីដោយថាមពលពន្លឺព្រះអាទិត្យ',
+    topicEn: 'Solar Soil Moisture Meter',
+    projectType: 'ពិសោធន៍',
+    students: [
+      { nameKm: 'សែម ពិសិដ្ឋ', nameEn: 'Sem Piseth', gender: 'ប្រុស', className: '11C' },
+      { nameKm: 'នួន ស្រីនាង', nameEn: 'Nuon Sreyneang', gender: 'ស្រី', className: '11C' },
+    ],
+    evalStatus: 'វាយតម្លៃបាន',
+    evaluator1Id: 'usr_mentor_01',
+    evaluator1Name: 'ហ៊ុន លីណា',
+    evaluator2Id: 'usr_mentor_05',
+    evaluator2Name: 'លឹម បុប្ផា',
+  }),
+  makeDemoProject({
+    id: 'prj_demo_05',
+    campus: 'BT',
+    code: 'Ph-KS-02',
+    subjectKm: 'រូបវិទ្យា',
+    subjectEn: 'Physics',
+    mentorId: 'usr_mentor_02',
+    mentorNameKm: 'គង់ សំណាង',
+    mentorNameEn: 'Kong Samnang',
+    mentorGender: 'ប្រុស',
+    mentorPhone: '012 333 444',
+    topicKm: 'ម៉ាស៊ីនសម្ងួតកសិផលដោយកម្តៅព្រះអាទិត្យ',
+    topicEn: 'Solar Thermal Agricultural Dryer',
+    projectType: 'ផលិតផល',
+    students: [
+      { nameKm: 'វ៉ាន់ វិចិត្រ', nameEn: 'Vann Vichet', gender: 'ប្រុស', className: '11D' },
+    ],
+    evalStatus: 'វាយតម្លៃបាន',
+  }),
+  makeDemoProject({
+    id: 'prj_demo_06',
+    campus: 'BT',
+    code: 'Ch-TD-01',
+    subjectKm: 'គីមីវិទ្យា',
+    subjectEn: 'Chemistry',
+    mentorId: 'usr_mentor_03',
+    mentorNameKm: 'តាន់ ដានី',
+    mentorNameEn: 'Tan Dany',
+    mentorGender: 'ស្រី',
+    mentorPhone: '015 222 888',
+    topicKm: 'សាប៊ូលាងដៃធម្មជាតិពីសំបកក្រូច',
+    topicEn: 'Natural Orange Peel Hand Soap',
+    projectType: 'ផលិតផល',
+    students: [
+      { nameKm: 'ឈឹម រស្មី', nameEn: 'Chhim Reaksmey', gender: 'ស្រី', className: '10A' },
+      { nameKm: 'អ៊ុក ដាវី', nameEn: 'Ouk Davy', gender: 'ស្រី', className: '10A' },
+    ],
+    evalStatus: 'វាយតម្លៃបាន',
+  }),
+  makeDemoProject({
+    id: 'prj_demo_07',
+    campus: 'BT',
+    code: 'Ch-TD-02',
+    subjectKm: 'គីមីវិទ្យា',
+    subjectEn: 'Chemistry',
+    mentorId: 'usr_mentor_03',
+    mentorNameKm: 'តាន់ ដានី',
+    mentorNameEn: 'Tan Dany',
+    mentorGender: 'ស្រី',
+    mentorPhone: '015 222 888',
+    topicKm: 'ការចម្រោះទឹកកខ្វក់ដោយធ្យូងសកម្មពីសំបកដូង',
+    topicEn: 'Wastewater Filtration Using Coconut Shell Charcoal',
+    projectType: 'ពិសោធន៍',
+    students: [
+      { nameKm: 'ជា សុខុម', nameEn: 'Chea Sokhom', gender: 'ប្រុស', className: '11B' },
+    ],
+    evalStatus: 'វាយតម្លៃដក២០ពិន្ទុ',
+  }),
+  makeDemoProject({
+    id: 'prj_demo_08',
+    campus: 'BT',
+    code: 'Bi-MR-01',
+    subjectKm: 'ជីវវិទ្យា',
+    subjectEn: 'Biology',
+    mentorId: 'usr_mentor_04',
+    mentorNameKm: 'ម៉ៅ រដ្ឋា',
+    mentorNameEn: 'Mao Ratha',
+    mentorGender: 'ប្រុស',
+    mentorPhone: '011 456 789',
+    topicKm: 'ជីកំប៉ុសសរីរាង្គពីកាកសំណល់ផ្ទះបាយសាលារៀន',
+    topicEn: 'Organic Compost from School Canteen Waste',
+    projectType: 'ស្រាវជ្រាវ',
+    students: [
+      { nameKm: 'សាន ស្រីមុំ', nameEn: 'San Sreymom', gender: 'ស្រី', className: '10C' },
+      { nameKm: 'គឹម ប៊ុនធឿន', nameEn: 'Kim Bunthoeun', gender: 'ប្រុស', className: '10C' },
+    ],
+    evalStatus: 'វាយតម្លៃបាន',
+  }),
+  makeDemoProject({
+    id: 'prj_demo_09',
+    campus: 'BT',
+    code: 'En-LB-01',
+    subjectKm: 'ភាសាអង់គ្លេស',
+    subjectEn: 'English',
+    mentorId: 'usr_mentor_05',
+    mentorNameKm: 'លឹម បុប្ផា',
+    mentorNameEn: 'Lim Bopha',
+    mentorGender: 'ស្រី',
+    mentorPhone: '092 654 321',
+    topicKm: 'ការនិយាយសាធារណៈអំពីបរិស្ថានបៃតង',
+    topicEn: 'Public Speaking on Green Campus Sustainability',
+    projectType: 'និយាយសាធារណៈ(អង់គ្លេស)',
+    students: [
+      { nameKm: 'ពេជ្រ ដានីកា', nameEn: 'Pich Danika', gender: 'ស្រី', className: '11E' },
+    ],
+    evalStatus: 'វាយតម្លៃបាន',
+  }),
+  makeDemoProject({
+    id: 'prj_demo_10',
+    campus: 'BT',
+    code: 'Kh-NP-01',
+    subjectKm: 'អក្សរសាស្រ្តខ្មែរ',
+    subjectEn: 'Khmer literature',
+    mentorId: 'usr_mentor_06',
+    mentorNameKm: 'នុត ពិសី',
+    mentorNameEn: 'Nut Pisey',
+    mentorGender: 'ស្រី',
+    mentorPhone: '089 112 233',
+    topicKm: 'ការប្រមូលចងក្រងរឿងនិទានប្រជាប្រិយខ្មែរឌីជីថល',
+    topicEn: 'Digital Archive of Khmer Folktales',
+    projectType: 'អ្នកនិពន្ធ',
+    students: [
+      { nameKm: 'យ៉ាន់ សុខា', nameEn: 'Yan Sokha', gender: 'ស្រី', className: '12A' },
+      { nameKm: 'រស់ បញ្ញា', nameEn: 'Ros Panha', gender: 'ប្រុស', className: '12A' },
+    ],
+    evalStatus: 'វាយតម្លៃបាន',
+  }),
+  makeDemoProject({
+    id: 'prj_demo_11',
+    campus: 'BT',
+    code: 'Ma-PJ-01',
+    subjectKm: 'គណិតវិទ្យា',
+    subjectEn: 'Mathematics',
+    mentorId: 'usr_sysadmin_01',
+    mentorNameKm: 'ផៃ ចន',
+    mentorNameEn: 'Phai John',
+    mentorGender: 'ប្រុស',
+    mentorPhone: '012 888 999',
+    topicKm: 'គំរូស្ថិតិសម្រាប់ការវិភាគលទ្ធផលសិក្សាសិស្ស',
+    topicEn: 'Statistical Modeling for Student Learning Analytics',
+    projectType: 'ស្រាវជ្រាវ',
+    students: [
+      { nameKm: 'ឡុង វិសាល', nameEn: 'Long Visal', gender: 'ប្រុស', className: '12C' },
+    ],
+    evalStatus: 'វាយតម្លៃបាន',
+  }),
+  makeDemoProject({
+    id: 'prj_demo_12',
+    campus: 'BT',
+    code: 'Bi-MR-02',
+    subjectKm: 'ជីវវិទ្យា',
+    subjectEn: 'Biology',
+    mentorId: 'usr_mentor_04',
+    mentorNameKm: 'ម៉ៅ រដ្ឋា',
+    mentorNameEn: 'Mao Ratha',
+    mentorGender: 'ប្រុស',
+    mentorPhone: '011 456 789',
+    topicKm: 'ការសិក្សាពីការដាំបន្លែអ៊ីដ្រូប៉ូនិកក្នុងថ្នាក់រៀន',
+    topicEn: 'Classroom Hydroponic Vegetable Cultivation Study',
+    projectType: 'ពិសោធន៍',
+    students: [
+      { nameKm: 'ទូច សុខន', nameEn: 'Touch Sokhon', gender: 'ប្រុស', className: '10D' },
+    ],
+    evalStatus: 'រង់ចាំពិនិត្យ',
+  }),
+];
+
+const memoryCache = {
+  users: null,
+  projects: null,
+  settings: null,
+  support: null,
+};
+
+let firestoreCtx = null;
+let secondaryAuthCtx = null;
+
+/**
+ * Initialize primary Firebase App, Auth, and Firestore lazily.
+ * Can also be overridden in unit tests via dbAdapter._setTestFirebaseCtx().
+ */
+async function initFirebaseIfConfigured() {
+  if (firestoreCtx) return firestoreCtx;
+  if (!hasRealFirebaseKey()) return null;
+
+  const [appMod, fsMod, authMod] = await Promise.all([
+    import(`${FIREBASE_CDN_BASE}/firebase-app.js`),
+    import(`${FIREBASE_CDN_BASE}/firebase-firestore.js`),
+    import(`${FIREBASE_CDN_BASE}/firebase-auth.js`),
+  ]);
+
+  const existing = appMod.getApps().find((a) => a.name === '[DEFAULT]');
+  const app = existing || appMod.initializeApp(firebaseConfig);
+  const db = fsMod.getFirestore(app);
+  const auth = authMod.getAuth(app);
+
+  firestoreCtx = { app, db, auth, appMod, fsMod, authMod };
+  return firestoreCtx;
+}
+
+/**
+ * Provision a new Firebase Auth account using a Secondary Firebase App instance
+ * (`initializeApp(firebaseConfig, 'Secondary')`) so the logged-in system_admin
+ * is NEVER signed out.
+ */
+export async function createAuthUserWithSecondaryApp(email, password) {
+  if (isUsingDemoMode()) {
+    return { provisionedInFirebaseAuth: false, reason: 'offline_mode' };
+  }
+  const ctx = await initFirebaseIfConfigured();
+  if (!ctx) return { provisionedInFirebaseAuth: false, reason: 'no_firebase_key' };
+
+  if (!secondaryAuthCtx) {
+    const existingSec = ctx.appMod.getApps().find((a) => a.name === 'Secondary');
+    const secApp = existingSec || ctx.appMod.initializeApp(firebaseConfig, 'Secondary');
+    const secAuth = ctx.authMod.getAuth(secApp);
+    secondaryAuthCtx = { secApp, secAuth };
+  }
+
+  const cred = await ctx.authMod.createUserWithEmailAndPassword(
+    secondaryAuthCtx.secAuth,
+    email,
+    password
+  );
+  // Sign out the secondary app immediately to keep its auth state clean
+  await ctx.authMod.signOut(secondaryAuthCtx.secAuth);
+  return { provisionedInFirebaseAuth: true, uid: cred.user.uid };
+}
+
+function seedDemoStorageIfNeeded() {
+  if (!localStorage.getItem(STORAGE_KEYS.users)) {
+    localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(DEFAULT_DEMO_USERS));
+  } else {
+    // Ensure System Owner (ផៃ ចន) exists in existing v2 demo storage
+    try {
+      const existingUsers = JSON.parse(localStorage.getItem(STORAGE_KEYS.users) || '[]');
+      const hasOwner = existingUsers.some(
+        (u) => String(u.email || '').toLowerCase() === SYSTEM_OWNER_EMAIL
+      );
+      if (!hasOwner) {
+        existingUsers.unshift(DEFAULT_DEMO_USERS[0]);
+        localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(existingUsers));
+      }
+    } catch {
+      // ignore
+    }
+  }
+  if (!localStorage.getItem(STORAGE_KEYS.projects)) {
+    localStorage.setItem(STORAGE_KEYS.projects, JSON.stringify(DEFAULT_DEMO_PROJECTS));
+  }
+  if (!localStorage.getItem(STORAGE_KEYS.settings)) {
+    localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(DEFAULT_DEMO_SETTINGS));
+  }
+  if (!localStorage.getItem(STORAGE_KEYS.support)) {
+    localStorage.setItem(STORAGE_KEYS.support, JSON.stringify([]));
+  }
+}
+
+export function resetDemoStorage() {
+  localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(DEFAULT_DEMO_USERS));
+  localStorage.setItem(STORAGE_KEYS.projects, JSON.stringify(DEFAULT_DEMO_PROJECTS));
+  localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(DEFAULT_DEMO_SETTINGS));
+  localStorage.setItem(STORAGE_KEYS.support, JSON.stringify([]));
+  clearMemoryCache();
+}
+
+export function clearMemoryCache() {
+  memoryCache.users = null;
+  memoryCache.projects = null;
+  memoryCache.settings = null;
+  memoryCache.support = null;
+}
+
+export function generateId(prefix = 'id') {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function readCloudLocalCache(name) {
+  try {
+    const raw = localStorage.getItem(CLOUD_CACHE_KEYS[name]);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCloudLocalCache(name, data) {
+  try {
+    localStorage.setItem(CLOUD_CACHE_KEYS[name], JSON.stringify(data));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+/**
+ * Chunked Firestore writeBatch helper (chunks of 400 ops to stay safely under 500-op Firestore limit).
+ */
+async function commitChunkedBatch(ctx, operations = []) {
+  const CHUNK_SIZE = 400;
+  let batchesCommitted = 0;
+
+  for (let i = 0; i < operations.length; i += CHUNK_SIZE) {
+    const chunk = operations.slice(i, i + CHUNK_SIZE);
+    const batch = ctx.fsMod.writeBatch(ctx.db);
+    for (const op of chunk) {
+      batch.set(ctx.fsMod.doc(ctx.db, op.collectionName, op.docId), op.data, { merge: true });
+    }
+    await batch.commit();
+    batchesCommitted++;
+  }
+  return { totalDocs: operations.length, batchesCommitted };
+}
+
+/**
+ * One-click migration of all existing localStorage records (e.g. 263 imported projects,
+ * user profiles, settings & support assignments) up to live Cloud Firestore via writeBatch.
+ */
+export async function migrateLocalDataToFirebase(actor) {
+  if (!actor || actor.role !== 'system_admin') {
+    throw new Error('មានតែអ្នកគ្រប់គ្រងប្រព័ន្ធ (system_admin) ប៉ុណ្ណោះដែលអាចបញ្ជូនទិន្នន័យឡើង Firebase បាន។');
+  }
+  const ctx = await initFirebaseIfConfigured();
+  if (!ctx) {
+    throw new Error('សូមបញ្ចូល Firebase apiKey ពិតប្រាកដនៅក្នុង js/firebase-config.js មុនពេលបញ្ជូនទិន្នន័យឡើង Cloud។');
+  }
+
+  seedDemoStorageIfNeeded();
+  const localProjects = JSON.parse(localStorage.getItem(STORAGE_KEYS.projects) || '[]');
+  const localUsers = JSON.parse(localStorage.getItem(STORAGE_KEYS.users) || '[]');
+  const localSupport = JSON.parse(localStorage.getItem(STORAGE_KEYS.support) || '[]');
+  const localSettings = JSON.parse(localStorage.getItem(STORAGE_KEYS.settings) || 'null');
+
+  const ops = [];
+
+  for (const p of localProjects) {
+    const id = p.id || generateId('prj');
+    ops.push({ collectionName: FIRESTORE_COLLECTIONS.projects, docId: id, data: { ...p, id } });
+  }
+  for (const u of localUsers) {
+    const id = u.id || generateId('usr');
+    const cleanUser = { ...u, id };
+    delete cleanUser.passcode; // Never upload plaintext demo passcodes to Firestore
+    ops.push({ collectionName: FIRESTORE_COLLECTIONS.users, docId: id, data: cleanUser });
+  }
+  for (const s of localSupport) {
+    const id = s.id || generateId('sup');
+    ops.push({ collectionName: FIRESTORE_COLLECTIONS.support, docId: id, data: { ...s, id } });
+  }
+  if (localSettings) {
+    ops.push({
+      collectionName: FIRESTORE_COLLECTIONS.settings,
+      docId: 'registration',
+      data: { ...localSettings, id: 'registration' },
+    });
+  }
+
+  const batchResult = await commitChunkedBatch(ctx, ops);
+  clearMemoryCache();
+
+  return {
+    projectsCount: localProjects.length,
+    usersCount: localUsers.length,
+    supportCount: localSupport.length,
+    settingsMigrated: Boolean(localSettings),
+    ...batchResult,
+  };
+}
+
+export const dbAdapter = {
+  get isDemoMode() {
+    return isUsingDemoMode();
+  },
+
+  _setTestFirebaseCtx(mockCtx) {
+    firestoreCtx = mockCtx;
+    secondaryAuthCtx = null;
+  },
+
+  async getFirebaseAuth() {
+    if (isUsingDemoMode()) return null;
+    const ctx = await initFirebaseIfConfigured();
+    return ctx ? { auth: ctx.auth, authMod: ctx.authMod } : null;
+  },
+
+  async getCollection(name, forceRefresh = false) {
+    if (!forceRefresh && memoryCache[name]) {
+      return structuredClone(memoryCache[name]);
+    }
+
+    if (isUsingDemoMode()) {
+      seedDemoStorageIfNeeded();
+      const data = JSON.parse(localStorage.getItem(STORAGE_KEYS[name]) || '[]');
+      memoryCache[name] = data;
+      return structuredClone(data);
+    }
+
+    if (!forceRefresh) {
+      const cached = readCloudLocalCache(name);
+      if (Array.isArray(cached)) {
+        memoryCache[name] = cached;
+        return structuredClone(cached);
+      }
+    }
+
+    const ctx = await initFirebaseIfConfigured();
+    const fsColName = FIRESTORE_COLLECTIONS[name] || name;
+    const snap = await ctx.fsMod.getDocs(ctx.fsMod.collection(ctx.db, fsColName));
+    const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    memoryCache[name] = items;
+    writeCloudLocalCache(name, items);
+    return structuredClone(items);
+  },
+
+  async saveDoc(collectionName, docData) {
+    const record = { ...docData, id: docData.id || generateId(collectionName.slice(0, 3)) };
+
+    if (isUsingDemoMode()) {
+      const list = await this.getCollection(collectionName);
+      const idx = list.findIndex((item) => item.id === record.id);
+      if (idx >= 0) list[idx] = record;
+      else list.push(record);
+      localStorage.setItem(STORAGE_KEYS[collectionName], JSON.stringify(list));
+      memoryCache[collectionName] = list;
+      return structuredClone(record);
+    }
+
+    const ctx = await initFirebaseIfConfigured();
+    const fsColName = FIRESTORE_COLLECTIONS[collectionName] || collectionName;
+    const cleanRecord = { ...record };
+    if (collectionName === 'users') delete cleanRecord.passcode;
+
+    await ctx.fsMod.setDoc(ctx.fsMod.doc(ctx.db, fsColName, cleanRecord.id), cleanRecord, { merge: true });
+    if (memoryCache[collectionName]) {
+      const idx = memoryCache[collectionName].findIndex((i) => i.id === cleanRecord.id);
+      if (idx >= 0) memoryCache[collectionName][idx] = cleanRecord;
+      else memoryCache[collectionName].push(cleanRecord);
+      writeCloudLocalCache(collectionName, memoryCache[collectionName]);
+    }
+    return structuredClone(cleanRecord);
+  },
+
+  async saveCollectionBatch(collectionName, docsArray) {
+    if (isUsingDemoMode()) {
+      const list = await this.getCollection(collectionName);
+      const byId = new Map(list.map((i) => [i.id, i]));
+      for (const d of docsArray) {
+        const rec = { ...d, id: d.id || generateId(collectionName.slice(0, 3)) };
+        byId.set(rec.id, rec);
+      }
+      const nextList = Array.from(byId.values());
+      localStorage.setItem(STORAGE_KEYS[collectionName], JSON.stringify(nextList));
+      memoryCache[collectionName] = nextList;
+      return structuredClone(nextList);
+    }
+
+    const ctx = await initFirebaseIfConfigured();
+    const fsColName = FIRESTORE_COLLECTIONS[collectionName] || collectionName;
+    const ops = docsArray.map((d) => {
+      const rec = { ...d, id: d.id || generateId(collectionName.slice(0, 3)) };
+      if (collectionName === 'users') delete rec.passcode;
+      return { collectionName: fsColName, docId: rec.id, data: rec };
+    });
+    await commitChunkedBatch(ctx, ops);
+    return this.getCollection(collectionName, true);
+  },
+
+  async deleteDoc(collectionName, docId) {
+    if (isUsingDemoMode()) {
+      const list = await this.getCollection(collectionName);
+      const filtered = list.filter((item) => item.id !== docId);
+      localStorage.setItem(STORAGE_KEYS[collectionName], JSON.stringify(filtered));
+      memoryCache[collectionName] = filtered;
+      return true;
+    }
+
+    const ctx = await initFirebaseIfConfigured();
+    const fsColName = FIRESTORE_COLLECTIONS[collectionName] || collectionName;
+    await ctx.fsMod.deleteDoc(ctx.fsMod.doc(ctx.db, fsColName, docId));
+    if (memoryCache[collectionName]) {
+      memoryCache[collectionName] = memoryCache[collectionName].filter((i) => i.id !== docId);
+      writeCloudLocalCache(collectionName, memoryCache[collectionName]);
+    }
+    return true;
+  },
+
+  async getSettings(forceRefresh = false) {
+    if (!forceRefresh && memoryCache.settings) {
+      return structuredClone(memoryCache.settings);
+    }
+
+    if (isUsingDemoMode()) {
+      seedDemoStorageIfNeeded();
+      const data = JSON.parse(localStorage.getItem(STORAGE_KEYS.settings) || 'null') || { ...DEFAULT_DEMO_SETTINGS };
+      memoryCache.settings = data;
+      return structuredClone(data);
+    }
+
+    if (!forceRefresh) {
+      const cached = readCloudLocalCache('settings');
+      if (cached) {
+        memoryCache.settings = cached;
+        return structuredClone(cached);
+      }
+    }
+
+    const ctx = await initFirebaseIfConfigured();
+    const snap = await ctx.fsMod.getDoc(ctx.fsMod.doc(ctx.db, FIRESTORE_COLLECTIONS.settings, 'registration'));
+    const data = snap.exists() ? { id: snap.id, ...snap.data() } : { ...DEFAULT_DEMO_SETTINGS };
+    memoryCache.settings = data;
+    writeCloudLocalCache('settings', data);
+    return structuredClone(data);
+  },
+
+  async saveSettings(settingsData) {
+    const record = {
+      ...DEFAULT_DEMO_SETTINGS,
+      ...settingsData,
+      id: 'registration',
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (isUsingDemoMode()) {
+      localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(record));
+      memoryCache.settings = record;
+      return structuredClone(record);
+    }
+
+    const ctx = await initFirebaseIfConfigured();
+    await ctx.fsMod.setDoc(ctx.fsMod.doc(ctx.db, FIRESTORE_COLLECTIONS.settings, 'registration'), record, { merge: true });
+    memoryCache.settings = record;
+    writeCloudLocalCache('settings', record);
+    return structuredClone(record);
+  },
+
+  async refreshAll() {
+    clearMemoryCache();
+    const [users, projects, settings, support] = await Promise.all([
+      this.getCollection('users', true),
+      this.getCollection('projects', true),
+      this.getSettings(true),
+      this.getCollection('support', true),
+    ]);
+    return { users, projects, settings, support };
+  },
+};
