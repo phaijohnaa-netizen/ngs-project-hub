@@ -1837,7 +1837,11 @@ function bindEvents() {
         code: $('proj-code').value,
         subjectKm: $('proj-subject-km').value,
         subjectEn: $('proj-subject-en').value,
-        mentorId: isAdmin(state.user) ? ($('proj-mentor-select').value || state.user.id) : state.user.id,
+        // Only send a mentorId when a mentor was explicitly chosen from the (visible) mentor selector.
+        // Otherwise leave empty so saveProject preserves the existing project's mentorId.
+        mentorId: $('admin-mentor-select-wrap').classList.contains('hidden')
+          ? ''
+          : $('proj-mentor-select').value || '',
         mentorNameKm: $('proj-mentor-km').value,
         mentorNameEn: $('proj-mentor-en').value,
         mentorGender: $('proj-mentor-gender').value,

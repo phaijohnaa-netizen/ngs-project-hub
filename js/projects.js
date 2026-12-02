@@ -270,7 +270,13 @@ export async function saveProject(projectInput, user, settings) {
     code,
     subjectKm,
     subjectEn,
-    mentorId: isMentor(user) ? user.id : (projectInput.mentorId || existing?.mentorId || user.id),
+    // Never reassign an existing project to the editing admin/lead/vice_admin:
+    // keep existing mentorId unless a new mentor was explicitly chosen. Only new projects default to the creator.
+    mentorId: isMentor(user)
+      ? (existing?.mentorId || user.id)
+      : existing
+        ? (projectInput.mentorId || existing.mentorId || '')
+        : (projectInput.mentorId || user.id),
     mentorNameKm: normalizeText(projectInput.mentorNameKm),
     mentorNameEn,
     mentorGender: normalizeText(projectInput.mentorGender) || 'ប្រុស',
