@@ -329,6 +329,7 @@ function populateDropdowns() {
   const typeOpts = PROJECT_TYPES.map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
   $('filter-type').innerHTML = `<option value="">ប្រភេទគម្រោងទាំងអស់</option>${typeOpts}`;
   $('proj-type').innerHTML = `<option value="">-- ជ្រើសរើសប្រភេទគម្រោង --</option>${typeOpts}`;
+  $('rep-project-type').innerHTML = `<option value="">ទាំងអស់</option>${typeOpts}`;
 
   $('filter-module').innerHTML = `<option value="">ម៉ូឌុលទាំងអស់ (Module)</option>${typeOpts}`;
   $('proj-module').innerHTML = `<option value="">-- ជ្រើសរើសម៉ូឌុល --</option>${typeOpts}`;
@@ -2535,7 +2536,7 @@ function bindEvents() {
   $('rep-today-btn')?.addEventListener('click', () => applyAutoKhmerDate(getTodayIsoDate()));
 
   const reportSettingInputs = [
-    'rep-campus', 'rep-round', 'rep-year', 'rep-lunar-date',
+    'rep-campus', 'rep-round', 'rep-project-type', 'rep-year', 'rep-lunar-date',
     'rep-solar-date', 'rep-chair-name', 'rep-logo-left', 'rep-logo-right',
   ];
   reportSettingInputs.forEach((id) => {
@@ -2545,6 +2546,7 @@ function bindEvents() {
       state.reportSettings = saveReportSettings({
         campus: $('rep-campus').value,
         round: $('rep-round').value,
+        projectType: $('rep-project-type').value,
         academicYear: $('rep-year').value,
         printDate: $('rep-date-picker')?.value || state.reportSettings.printDate,
         lunarDate: $('rep-lunar-date').value,
@@ -2702,7 +2704,7 @@ function bindEvents() {
         state.allProjects,
         state.users,
         state.supportAssignments,
-        state.reportSettings
+        { ...state.reportSettings, projectType: '' } // a backup is never narrowed by the report type filter
       );
       showToast(`បានទាញយកឯកសារ Backup (${filename}) រួចរាល់!`, 'success');
     } catch (err) {
@@ -2754,6 +2756,7 @@ function renderReportsView() {
   const s = state.reportSettings || loadReportSettings();
   if ($('rep-campus')) $('rep-campus').value = s.campus;
   if ($('rep-round')) $('rep-round').value = s.round;
+  if ($('rep-project-type')) $('rep-project-type').value = matchModuleFromType(s.projectType);
   if ($('rep-year')) $('rep-year').value = s.academicYear;
   if ($('rep-date-picker')) $('rep-date-picker').value = s.printDate || '2026-12-01';
   if ($('rep-lunar-date')) $('rep-lunar-date').value = s.lunarDate;

@@ -6,6 +6,7 @@
 import {
   PROJECT_TYPES,
   canonicalProjectType,
+  matchModuleFromType,
   EVAL_PENDING,
   EVAL_READY,
   EVAL_REJECTED,
@@ -28,6 +29,7 @@ const DEFAULT_KHMER_DATE = formatKhmerDate('2026-12-01');
 export const DEFAULT_REPORT_SETTINGS = {
   campus: 'BT',
   round: 'ជុំទី១',
+  projectType: '', // '' = all project types
   academicYear: '២០២៦-២០២៧',
   printDate: '2026-12-01',
   lunarDate: DEFAULT_KHMER_DATE.lunarDate,
@@ -70,13 +72,15 @@ function escapeHtml(str) {
 }
 
 /**
- * Filter projects by campus (BT/YK/SW/ALL) and round, then rank within that selection
- * so every report starts at rank 1.
+ * Filter projects by campus (BT/YK/SW/ALL), round and project type, then rank within that
+ * selection so every report starts at rank 1. An empty or unknown project type means all.
  */
 export function getFilteredReportProjects(allProjects = [], settings = DEFAULT_REPORT_SETTINGS) {
+  const type = matchModuleFromType(settings.projectType);
   const selected = allProjects.map(recalculateProjectScoreFields).filter((p) => {
     if (settings.campus && settings.campus !== 'ALL' && p.campus !== settings.campus) return false;
     if (settings.round && p.round !== settings.round) return false;
+    if (type && matchModuleFromType(p.projectType) !== type) return false;
     return true;
   });
   return recalculateRanksByRound(selected);
@@ -173,6 +177,45 @@ export function buildTypeRankedResultGroups(projects = []) {
   }));
 }
 
+function sortByCode(projects = []) {
+  return [...projects].sort((a, b) => (a.code || '').localeCompare(b.code || ''));
+}
+
+/** Result column text used by Reports 4 and 9. */
+function resultLabel(p) {
+  return p.result || (p.evalStatus === EVAL_PENDING ? EVAL_PENDING : '-');
+}
+
+/** Report 8 outcome rows as [label, count]. */
+function buildOutcomeRows(totals) {
+  return [
+    ['ជាប់', totals.passed],
+    ['ធ្លាក់មិនវាយតម្លៃ', totals.rejected],
+    ['ធ្លាក់វាយតម្លៃបាន', totals.failedEvaluated],
+    // Shown only when needed, so the rows always add up to the total
+    ...(totals.undecided ? [['មិនទាន់មានលទ្ធផល', totals.undecided]] : []),
+  ];
+}
+
+/** Report 8 opening sentence. */
+function buildReport8Intro(totalCount, settings) {
+  const schoolName = CAMPUS_SCHOOL_NAMES[settings.campus] || CAMPUS_SCHOOL_NAMES.BT;
+  return {
+    before: `${schoolName} បានរៀបចំការវាយតម្លៃការងារគម្រោងសម្រាប់${settings.round || 'ជុំទី១'} ឆ្នាំសិក្សា ${settings.academicYear || '២០២៦-២០២៧'} ដោយមានការងារគម្រោងសរុបចំនួន `,
+    count: totalCount,
+    after: ' គម្រោង។',
+  };
+}
+
+const REPORT_TITLES = {
+  report4: 'បញ្ជីលទ្ធផល និងចំណាត់ថ្នាក់សរុបការងារគម្រោង',
+  report5: 'លទ្ធផលវាយតម្លៃការងារគម្រោង (គ្រូដឹកនាំ)',
+  report6: 'បញ្ជីការងារគម្រោងត្រូវបានពិនិត្យ វាយតម្លៃ',
+  report7: 'លទ្ធផលវាយតម្លៃការងារគម្រោងតាមមុខវិជ្ជា',
+  report8: 'របាយការណ៍ស្តីពីការវាយតម្លៃការងារគម្រោង',
+  report9: 'លទ្ធផលសរុបតាមប្រភេទប្រធានបទ',
+};
+
 /**
  * Compute consistent aggregate statistics used across all official reports & Excel export.
  */
@@ -240,6 +283,7 @@ export function computeReportAggregates(allProjects = [], users = [], supportAss
 
 // ==================== OFFICIAL HEADER & SIGNATURE FOOTER ====================
 function renderOfficialHeader(reportTitle, settings) {
+  const type = matchModuleFromType(settings.projectType);
   const schoolName = CAMPUS_SCHOOL_NAMES[settings.campus] || CAMPUS_SCHOOL_NAMES.BT;
   const leftLogoHtml = settings.showLeftLogo
     ? `<img src="BT_Logo.jpeg" alt="School Logo" class="report-header-logo" onerror="this.style.display='none'" />`
@@ -273,7 +317,7 @@ function renderOfficialHeader(reportTitle, settings) {
       <div class="official-report-title-block">
         <div class="official-moul report-main-title">${escapeHtml(reportTitle)}</div>
         <div class="report-sub-meta">
-          ${escapeHtml(settings.round || 'ជុំទី១')} • ឆ្នាំសិក្សា ${escapeHtml(settings.academicYear || '២០២៦-២០២៧')}
+          ${escapeHtml(settings.round || 'ជុំទី១')} • ឆ្នាំសិក្សា ${escapeHtml(settings.academicYear || '២០២៦-២០២៧')}${type ? ` • ប្រភេទគម្រោង៖ ${escapeHtml(type)}` : ''}
         </div>
       </div>
     </div>
@@ -526,7 +570,7 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
       </table>
     `;
   } else if (templateId === 'report5') {
-    title = 'លទ្ធផលវាយតម្លៃការងារគម្រោង (គ្រូដឹកនាំ)';
+    title = REPORT_TITLES.report5;
     const countCells = (t) => [t.total, t.evaluated, t.rejected, t.passed, t.failed, `${t.passPercent}%`]
       .map((v) => `<td class="text-center"><strong>${v}</strong></td>`)
       .join('');
@@ -567,9 +611,8 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
       </table>
     `;
   } else if (templateId === 'report6') {
-    title = 'បញ្ជីការងារគម្រោងត្រូវបានពិនិត្យ វាយតម្លៃ';
-    const rows = [...agg.projects]
-      .sort((a, b) => (a.code || '').localeCompare(b.code || ''))
+    title = REPORT_TITLES.report6;
+    const rows = sortByCode(agg.projects)
       .map(
         (p, idx) => `
         <tr>
@@ -603,7 +646,7 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
       </table>
     `;
   } else if (templateId === 'report7') {
-    title = 'លទ្ធផលវាយតម្លៃការងារគម្រោងតាមមុខវិជ្ជា';
+    title = REPORT_TITLES.report7;
     const totals = agg.resultTotals;
     const countCells = (t) => [t.total, t.passed, t.failed, `${t.passPercent}%`]
       .map((v) => `<td class="text-center"><strong>${v}</strong></td>`)
@@ -650,20 +693,13 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
       </div>
     `;
   } else if (templateId === 'report8') {
-    title = 'របាយការណ៍ស្តីពីការវាយតម្លៃការងារគម្រោង';
+    title = REPORT_TITLES.report8;
     const totals = agg.resultTotals;
-    const schoolName = CAMPUS_SCHOOL_NAMES[settings.campus] || CAMPUS_SCHOOL_NAMES.BT;
+    const intro = buildReport8Intro(totals.total, settings);
     const subjectItems = agg.bySubject
       .map((s) => `<li>${escapeHtml(s.subjectKm)} ចំនួន <strong>${s.count}</strong> គម្រោង</li>`)
       .join('');
-    const outcomes = [
-      ['ជាប់', totals.passed],
-      ['ធ្លាក់មិនវាយតម្លៃ', totals.rejected],
-      ['ធ្លាក់វាយតម្លៃបាន', totals.failedEvaluated],
-      // Shown only when needed, so the rows always add up to the total
-      ...(totals.undecided ? [['មិនទាន់មានលទ្ធផល', totals.undecided]] : []),
-    ];
-    const rows = outcomes
+    const rows = buildOutcomeRows(totals)
       .map(
         ([label, count], idx) => `
         <tr>
@@ -677,7 +713,7 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
 
     bodyHtml = `
       <div class="report-narrative">
-        <p>${escapeHtml(schoolName)} បានរៀបចំការវាយតម្លៃការងារគម្រោងសម្រាប់${escapeHtml(settings.round || 'ជុំទី១')} ឆ្នាំសិក្សា ${escapeHtml(settings.academicYear || '២០២៦-២០២៧')} ដោយមានការងារគម្រោងសរុបចំនួន <strong>${totals.total}</strong> គម្រោង។</p>
+        <p>${escapeHtml(intro.before)}<strong>${intro.count}</strong>${intro.after}</p>
         ${subjectItems ? `
         <p>ការងារគម្រោងបែងចែកតាមមុខវិជ្ជាចំនួន <strong>${agg.bySubject.length}</strong> ដូចខាងក្រោម៖</p>
         <ul class="report-narrative-list">${subjectItems}</ul>` : ''}
@@ -704,7 +740,7 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
       </table>
     `;
   } else if (templateId === 'report9') {
-    title = 'លទ្ធផលសរុបតាមប្រភេទប្រធានបទ';
+    title = REPORT_TITLES.report9;
     let rowNum = 1;
     const renderRow = (p, projectType) => `
               <tr>
@@ -715,7 +751,7 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
                 <td>${escapeHtml(p.topicKm || p.topicEn || '-')}</td>
                 <td>${escapeHtml(projectType)}</td>
                 <td class="text-center"><strong>${p.finalScore !== null ? p.finalScore : '-'}</strong></td>
-                <td class="text-center"><strong>${escapeHtml(p.result || (p.evalStatus === EVAL_PENDING ? EVAL_PENDING : '-'))}</strong></td>
+                <td class="text-center"><strong>${escapeHtml(resultLabel(p))}</strong></td>
               </tr>`;
     const groupBodies = buildProjectTypeGroups(agg.projects)
       .map((g) => {
@@ -756,7 +792,7 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
       </table>
     `;
   } else {
-    title = 'បញ្ជីលទ្ធផល និងចំណាត់ថ្នាក់សរុបការងារគម្រោង';
+    title = REPORT_TITLES.report4;
     let rowNum = 1;
     const groupBodies = buildTypeRankedResultGroups(agg.projects)
       .map(
@@ -780,7 +816,7 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
           <td class="text-center">${p.score2 !== null ? p.score2 : '-'}</td>
           <td class="text-center">${p.penalty ? `-${p.penalty}` : '0'}</td>
           <td class="text-center"><strong>${p.finalScore !== null ? p.finalScore : '-'}</strong></td>
-          <td class="text-center"><strong>${escapeHtml(p.result || (p.evalStatus === EVAL_PENDING ? EVAL_PENDING : '-'))}</strong></td>
+          <td class="text-center"><strong>${escapeHtml(resultLabel(p))}</strong></td>
           <td class="text-center"><strong>${p.rank !== null ? p.rank : '-'}</strong></td>
         </tr>`
             )
@@ -840,9 +876,126 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
 }
 
 // ==================== MULTI-SHEET EXCEL EXPORT (.xlsx) ====================
+const mergeRow = (r, width) => ({ s: { r, c: 0 }, e: { r, c: width - 1 } });
+const typeGroupLabel = (g) => `ប្រភេទប្រធានបទ៖ ${g.projectType} (${g.projects.length} គម្រោង)`;
+const percentCell = (percent) => ({ t: 'n', v: percent / 100, z: '0%' });
+
+/** Append one report sheet: title and selection rows, then the body. Full-width rows are merged. */
+function appendReportSheet(wb, { name, title, settings, widths, body }) {
+  const type = matchModuleFromType(settings.projectType);
+  const rows = [
+    [title],
+    [[
+      CAMPUS_SCHOOL_NAMES[settings.campus] || CAMPUS_SCHOOL_NAMES.BT,
+      settings.round || 'ជុំទី១',
+      `ឆ្នាំសិក្សា ${settings.academicYear || '២០២៦-២០២៧'}`,
+      `ប្រភេទគម្រោង៖ ${type || 'ទាំងអស់'}`,
+    ].join(' • ')],
+    [],
+    ...body,
+  ];
+  const ws = window.XLSX.utils.aoa_to_sheet(rows);
+  ws['!cols'] = widths.map((wch) => ({ wch }));
+  ws['!merges'] = rows.flatMap((row, r) => (row.length === 1 ? [mergeRow(r, widths.length)] : []));
+  window.XLSX.utils.book_append_sheet(wb, ws, name);
+}
+
+/** Totals row whose label spans the leading columns. */
+function appendTotalRow(body, labelSpan, values) {
+  return [...body, ['សរុប', ...Array(labelSpan - 1).fill(''), ...values]];
+}
+
+/** Sheets for Reports 5–9, built from the same aggregates as the printed reports. */
+function appendResultReportSheets(wb, agg, settings) {
+  const totals = agg.resultTotals;
+  const mentorCounts = (t) => [t.total, t.evaluated, t.rejected, t.passed, t.failed, percentCell(t.passPercent)];
+  const subjectCounts = (t) => [t.total, t.passed, t.failed, percentCell(t.passPercent)];
+
+  appendReportSheet(wb, {
+    name: '៥. លទ្ធផលតាមគ្រូដឹកនាំ',
+    title: REPORT_TITLES.report5,
+    settings,
+    widths: [6, 22, 20, 12, 14, 18, 8, 8, 12],
+    body: appendTotalRow([
+      ['ល.រ', 'ឈ្មោះគ្រូដឹកនាំ', 'មុខវិជ្ជា', 'ចំនួនសរុប', 'វាយតម្លៃបាន', 'មិនវាយតម្លៃបាន', 'ជាប់', 'ធ្លាក់', 'ភាគរយជាប់'],
+      ...agg.mentorEvaluationRows.map((m, i) => [i + 1, m.mentorName, m.subjectKm, ...mentorCounts(m)]),
+    ], 3, mentorCounts(totals)),
+  });
+
+  appendReportSheet(wb, {
+    name: '៦. បញ្ជីពិនិត្យ វាយតម្លៃ',
+    title: REPORT_TITLES.report6,
+    settings,
+    widths: [6, 14, 18, 20, 6, 40, 22],
+    body: [
+      ['ល.រ', 'លេខកូដសម្គាល់', 'មុខវិជ្ជា', 'ឈ្មោះគ្រូដឹកនាំ', 'ភេទ', 'ប្រធានបទ', 'ការងារគម្រោង'],
+      ...sortByCode(agg.projects).map((p, i) => [
+        i + 1, p.code, p.subjectKm, p.mentorNameKm || p.mentorNameEn, p.mentorGender || '-',
+        p.topicKm || p.topicEn || '-', formatEvalStatus(p) || EVAL_PENDING,
+      ]),
+    ],
+  });
+
+  appendReportSheet(wb, {
+    name: '៧. លទ្ធផលតាមមុខវិជ្ជា',
+    title: REPORT_TITLES.report7,
+    settings,
+    widths: [26, 34, 12, 8, 8, 12],
+    body: [
+      ...appendTotalRow([
+        ['ល.រ', 'ប្រភេទការងារគម្រោង(មុខវិជ្ជា)', 'ចំនួនសរុប', 'ជាប់', 'ធ្លាក់', 'ភាគរយជាប់'],
+        ...agg.subjectResultRows.map((s, i) => [i + 1, s.subjectKm, ...subjectCounts(s)]),
+      ], 2, subjectCounts(totals)),
+      [],
+      ['ជាប់', totals.passed],
+      ['ធ្លាក់ មិនវាយតម្លៃ', totals.rejected],
+      ['ធ្លាក់ វាយតម្លៃបាន', totals.failedEvaluated],
+      ...(totals.undecided ? [['មិនទាន់មានលទ្ធផល', totals.undecided]] : []),
+    ],
+  });
+
+  const intro = buildReport8Intro(totals.total, settings);
+  appendReportSheet(wb, {
+    name: '៨. របាយការណ៍វាយតម្លៃ',
+    title: REPORT_TITLES.report8,
+    settings,
+    widths: [8, 34, 12, 28],
+    body: [
+      [`${intro.before}${intro.count}${intro.after}`],
+      ...(agg.bySubject.length ? [
+        [`ការងារគម្រោងបែងចែកតាមមុខវិជ្ជាចំនួន ${agg.bySubject.length} ដូចខាងក្រោម៖`],
+        ...agg.bySubject.map((s) => [`• ${s.subjectKm} ចំនួន ${s.count} គម្រោង`]),
+      ] : []),
+      ['លទ្ធផលនៃការវាយតម្លៃត្រូវបានសង្ខេបក្នុងតារាងខាងក្រោម៖'],
+      [],
+      ...appendTotalRow([
+        ['ល.រ', 'លទ្ធផល', 'ចំនួន', 'ផ្សេងៗ'],
+        ...buildOutcomeRows(totals).map(([label, count], i) => [i + 1, label, count, '']),
+      ], 2, [totals.total, '']),
+    ],
+  });
+
+  let rowNum = 1;
+  appendReportSheet(wb, {
+    name: '៩. លទ្ធផលតាមប្រភេទប្រធានបទ',
+    title: REPORT_TITLES.report9,
+    settings,
+    widths: [6, 14, 18, 20, 40, 24, 14, 14],
+    body: [
+      ['ល.រ', 'លេខកូដ', 'មុខវិជ្ជា', 'ឈ្មោះគ្រូដឹកនាំ', 'ប្រធានបទ', 'ប្រភេទ', 'ពិន្ទុវាយតម្លៃ', 'លទ្ធផល'],
+      ...buildProjectTypeGroups(agg.projects).flatMap((g) => [
+        [typeGroupLabel(g)],
+        ...g.projects.map((p) => [
+          rowNum++, p.code, p.subjectKm, p.mentorNameKm || p.mentorNameEn,
+          p.topicKm || p.topicEn || '-', g.projectType, p.finalScore ?? '-', resultLabel(p),
+        ]),
+      ]),
+    ],
+  });
+}
 
 /**
- * Build the 4-sheet workbook object (pure helper so it can be unit-tested in Node & downloaded in browser).
+ * Build the 9-sheet workbook object (pure helper so it can be unit-tested in Node & downloaded in browser).
  */
 export function buildMultiSheetWorkbook(allProjects, users, supportAssignments, settings) {
   if (!window.XLSX) {
@@ -851,8 +1004,9 @@ export function buildMultiSheetWorkbook(allProjects, users, supportAssignments, 
 
   const agg = computeReportAggregates(allProjects, users, supportAssignments, settings);
   const wb = window.XLSX.utils.book_new();
+  const projectType = matchModuleFromType(settings.projectType);
 
-  // Sheet 1: បញ្ជីចុះឈ្មោះ និងលទ្ធផល
+  // Sheet 1: បញ្ជីចុះឈ្មោះ និងលទ្ធផល (Report 4: grouped by project type, ranked within each type)
   const s1Header = [
     'ល.រ', 'លេខកូដ', 'សាខា', 'ជុំ', 'មុខវិជ្ជា (KM)', 'Subject (EN)',
     'គ្រូដឹកនាំ (KM)', 'Mentor (EN)', 'ប្រធានបទ (KM)', 'Topic (EN)',
@@ -860,22 +1014,29 @@ export function buildMultiSheetWorkbook(allProjects, users, supportAssignments, 
     'គ.ក ទី១', 'ពិន្ទុទី១', 'គ.ក ទី២', 'ពិន្ទុទី២',
     'មធ្យមភាគ', 'ដកពិន្ទុ', 'ពិន្ទុសរុប', 'លទ្ធផល', 'ចំណាត់ថ្នាក់', 'Link របាយការណ៍',
   ];
-  const s1Rows = [
-    s1Header,
-    ...agg.sortedResults.map((p, idx) => [
-      idx + 1, p.code, p.campus, p.round, p.subjectKm, p.subjectEn,
-      p.mentorNameKm, p.mentorNameEn, p.topicKm, p.topicEn,
-      p.projectType,
-      (p.students || []).map((s) => `${s.nameKm || s.nameEn} (${s.className || '-'})`).join('; '),
-      p.students?.length || 0,
-      formatEvalStatus(p),
-      p.evaluator1Name || '', p.score1 ?? '',
-      p.evaluator2Name || '', p.score2 ?? '',
-      p.rawAverage ?? '', p.penalty || 0, p.finalScore ?? '',
-      p.result || '', p.rank ?? '', p.reportLink || '',
-    ]),
-  ];
+  const s1Rows = [s1Header];
+  const s1Merges = [];
+  let s1Idx = 1;
+  for (const g of buildTypeRankedResultGroups(agg.projects)) {
+    s1Merges.push(mergeRow(s1Rows.length, s1Header.length));
+    s1Rows.push([typeGroupLabel(g)]);
+    for (const p of g.projects) {
+      s1Rows.push([
+        s1Idx++, p.code, p.campus, p.round, p.subjectKm, p.subjectEn,
+        p.mentorNameKm, p.mentorNameEn, p.topicKm, p.topicEn,
+        p.projectType,
+        (p.students || []).map((s) => `${s.nameKm || s.nameEn} (${s.className || '-'})`).join('; '),
+        p.students?.length || 0,
+        formatEvalStatus(p),
+        p.evaluator1Name || '', p.score1 ?? '',
+        p.evaluator2Name || '', p.score2 ?? '',
+        p.rawAverage ?? '', p.penalty || 0, p.finalScore ?? '',
+        p.result || '', p.rank ?? '', p.reportLink || '',
+      ]);
+    }
+  }
   const ws1 = window.XLSX.utils.aoa_to_sheet(s1Rows);
+  ws1['!merges'] = s1Merges;
   ws1['!cols'] = [
     { wch: 5 }, { wch: 12 }, { wch: 7 }, { wch: 8 }, { wch: 18 }, { wch: 18 },
     { wch: 18 }, { wch: 16 }, { wch: 32 }, { wch: 28 },
@@ -925,7 +1086,7 @@ export function buildMultiSheetWorkbook(allProjects, users, supportAssignments, 
   // Sheet 4: ស្ថិតិសរុប
   const s4Rows = [
     ['ស្ថិតិសរុបការងារគម្រោង — NGS Project Hub'],
-    ['សាខា', settings.campus, 'ជុំ', settings.round, 'ឆ្នាំសិក្សា', settings.academicYear],
+    ['សាខា', settings.campus, 'ជុំ', settings.round, 'ឆ្នាំសិក្សា', settings.academicYear, 'ប្រភេទគម្រោង', projectType || 'ទាំងអស់'],
     ['ក្លឹបសរុប', agg.summary.totalClubs, 'ជាប់', agg.summary.passedCount, 'ធ្លាក់', agg.summary.failedCount, 'អត្រាជាប់ (%)', agg.summary.passRate],
     [],
     ['១. ស្ថិតិតាមមុខវិជ្ជា'],
@@ -947,9 +1108,12 @@ export function buildMultiSheetWorkbook(allProjects, users, supportAssignments, 
   ws4['!cols'] = [{ wch: 8 }, { wch: 26 }, { wch: 20 }, { wch: 14 }, { wch: 12 }, { wch: 14 }, { wch: 14 }, { wch: 12 }];
   window.XLSX.utils.book_append_sheet(wb, ws4, 'ស្ថិតិសរុប');
 
+  appendResultReportSheets(wb, agg, settings);
+
   const safeCampus = settings.campus || 'ALL';
   const safeRound = (settings.round || 'ជុំទី១').replace(/\s+/g, '');
-  const filename = `NGS_Project_Hub_${safeCampus}_${safeRound}.xlsx`;
+  const typeSuffix = projectType ? `_${projectType}` : '';
+  const filename = `NGS_Project_Hub_${safeCampus}_${safeRound}${typeSuffix}.xlsx`;
 
   return { workbook: wb, filename };
 }
