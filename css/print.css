@@ -512,9 +512,13 @@
   min-height: 0 !important;
 }
 
+/* The side padding holds the outer half of the collapsed table border; without it
+   Safari clips the right-hand line when printing. */
 .report9-paper .report9-sheet,
 .report9-paper:not(.is-paged) {
   width: 270mm;
+  padding-left: 3px;
+  padding-right: 3px;
 }
 
 .report9-paper .report9-sheet {
