@@ -299,6 +299,78 @@ function renderOfficialFooter(settings) {
   `;
 }
 
+// ==================== REPORT 9 PAGINATION ====================
+// Safari/WebKit neither repeats <thead> nor keeps rows whole when it splits a table,
+// so Report 9 is cut into one complete table per A4 landscape page before printing.
+// Usable page height; leaves spare room below the 210mm sheet for browser print margins.
+const REPORT9_PAGE_HEIGHT_PX = (178 * 96) / 25.4;
+
+export function paginateReport9(container) {
+  const paper = container?.querySelector('.report9-paper');
+  const table = paper?.querySelector('.report9-table');
+  if (!table) return;
+
+  // Measure off screen, so heights are real even while the reports view is hidden
+  const parent = paper.parentNode;
+  const host = document.createElement('div');
+  host.style.cssText = 'position:absolute; left:-10000px; top:0; visibility:hidden;';
+  document.body.appendChild(host);
+  host.appendChild(paper);
+
+  const heightOf = (el) => el.getBoundingClientRect().height;
+  const colgroup = table.querySelector('colgroup');
+  const thead = table.tHead;
+  const footer = paper.querySelector('.official-doc-footer');
+  const headerHeight = table.getBoundingClientRect().top - paper.getBoundingClientRect().top;
+  const theadHeight = heightOf(thead);
+  const footerHeight = footer ? heightOf(footer) + parseFloat(getComputedStyle(footer).marginTop) : 0;
+
+  // A unit never splits across pages; a type header row stays with the row that follows it
+  const units = [];
+  let pending = [];
+  Array.from(table.tBodies)
+    .flatMap((body) => Array.from(body.rows))
+    .forEach((row) => {
+      pending.push(row);
+      if (row.classList.contains('type-group-row')) return;
+      units.push(pending);
+      pending = [];
+    });
+  if (pending.length) units.push(pending);
+  const unitHeights = units.map((rows) => rows.reduce((sum, row) => sum + heightOf(row), 0));
+
+  const pages = [[]];
+  let used = headerHeight + theadHeight;
+  units.forEach((rows, i) => {
+    // The last row travels with the signature footer, so the footer never sits alone
+    const needed = unitHeights[i] + (i === units.length - 1 ? footerHeight : 0);
+    if (pages[pages.length - 1].length && used + needed > REPORT9_PAGE_HEIGHT_PX) {
+      pages.push([]);
+      used = theadHeight;
+    }
+    pages[pages.length - 1].push(...rows);
+    used += unitHeights[i];
+  });
+
+  const header = paper.querySelector('.official-doc-header');
+  const sheets = pages.map((rows, i) => {
+    const sheet = document.createElement('div');
+    sheet.className = 'report9-sheet';
+    const pageTable = table.cloneNode(false);
+    pageTable.append(colgroup.cloneNode(true), thead.cloneNode(true));
+    pageTable.appendChild(document.createElement('tbody')).append(...rows);
+    if (i === 0 && header) sheet.appendChild(header);
+    sheet.appendChild(pageTable);
+    if (i === pages.length - 1 && footer) sheet.appendChild(footer);
+    return sheet;
+  });
+  paper.replaceChildren(...sheets);
+  paper.classList.add('is-paged');
+
+  parent.appendChild(paper);
+  host.remove();
+}
+
 // ==================== OFFICIAL PRINTABLE TEMPLATES ====================
 export function getTemplateOrientation(templateId) {
   return ['report1', 'report4', 'report5', 'report6', 'report9'].includes(templateId) ? 'landscape' : 'portrait';
@@ -645,17 +717,14 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
                 <td class="text-center"><strong>${p.finalScore !== null ? p.finalScore : '-'}</strong></td>
                 <td class="text-center"><strong>${escapeHtml(p.result || (p.evalStatus === EVAL_PENDING ? EVAL_PENDING : '-'))}</strong></td>
               </tr>`;
-    // The group header shares an unbreakable <tbody> with its first row, so it is never left alone at a page bottom
     const groupBodies = buildProjectTypeGroups(agg.projects)
       .map((g) => {
-        const [first, ...rest] = g.projects.map((p) => renderRow(p, g.projectType));
         return `
-        <tbody class="report9-group-start">
+        <tbody>
           <tr class="type-group-row">
             <td colspan="8">ប្រភេទប្រធានបទ៖ ${escapeHtml(g.projectType)} (${g.projects.length} គម្រោង)</td>
-          </tr>${first}
-        </tbody>
-        ${rest.length ? `<tbody>${rest.join('')}</tbody>` : ''}`;
+          </tr>${g.projects.map((p) => renderRow(p, g.projectType)).join('')}
+        </tbody>`;
       })
       .join('');
 

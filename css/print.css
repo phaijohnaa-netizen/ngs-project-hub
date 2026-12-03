@@ -503,7 +503,57 @@
   }
 }
 
-/* ==================== REPORT 9 PRINT LAYOUT (scoped to .report9-paper) ==================== */
+/* ==================== REPORT 9 LAYOUT (scoped to .report9-paper) ==================== */
+/* Screen and print share these sizes: paginateReport9() in js/reports.js measures rows
+   on screen, so they must be exactly as tall as on paper. */
+.report9-paper.is-paged {
+  width: fit-content !important;
+  max-width: none !important;
+  min-height: 0 !important;
+}
+
+.report9-paper .report9-sheet,
+.report9-paper:not(.is-paged) {
+  width: 270mm;
+}
+
+.report9-paper .report9-sheet {
+  display: flow-root;
+  margin: 0 auto;
+}
+
+.report9-paper .report9-table {
+  width: 100% !important;
+  table-layout: fixed !important;
+  border-collapse: collapse !important;
+  font-size: 9pt !important;
+  line-height: 1.45 !important;
+  margin-bottom: 0 !important;
+}
+
+.report9-paper .report9-table th,
+.report9-paper .report9-table td {
+  border: 1px solid #000 !important;
+  padding: 3px 4px !important;
+  line-height: 1.45 !important;
+}
+
+.report9-paper .official-doc-footer {
+  margin-top: 10px !important;
+}
+
+.report9-paper .official-doc-footer .sig-space {
+  height: 48px !important;
+}
+
+@media screen {
+  .report9-paper .report9-sheet + .report9-sheet {
+    margin-top: 16px;
+    padding-top: 16px;
+    border-top: 2px dashed #94a3b8;
+  }
+}
+
 @media print {
   /* Named page: applies to Report 9 only (browsers without named pages keep the default from js/app.js) */
   @page report9 {
@@ -513,41 +563,28 @@
 
   .report9-paper {
     page: report9;
-    padding: 0 1px !important;
+    padding: 0 !important;
   }
 
-  .report9-paper .report9-table {
+  .report9-paper.is-paged {
     width: 100% !important;
-    table-layout: fixed !important;
-    border-collapse: collapse !important;
-    font-size: 9pt !important;
-    line-height: 1.45 !important;
-    margin-bottom: 0 !important;
   }
 
-  .report9-paper .report9-table th,
-  .report9-paper .report9-table td {
-    border: 0.75pt solid #1e293b !important;
-    padding: 3px 4px !important;
+  .report9-paper .report9-sheet:not(:last-child) {
+    break-after: page;
+    page-break-after: always;
   }
 
   .report9-paper .report9-table thead {
     display: table-header-group !important;
   }
 
-  .report9-paper .report9-table tr,
-  .report9-paper .report9-table tbody.report9-group-start {
+  .report9-paper .report9-table tr {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
 
-  .report9-paper .report9-table .type-group-row {
-    break-after: avoid !important;
-    page-break-after: avoid !important;
-  }
-
   .report9-paper .official-doc-footer {
-    margin-top: 10px !important;
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
