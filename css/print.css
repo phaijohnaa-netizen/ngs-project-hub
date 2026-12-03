@@ -502,3 +502,53 @@
     height: 48px !important;
   }
 }
+
+/* ==================== REPORT 9 PRINT LAYOUT (scoped to .report9-paper) ==================== */
+@media print {
+  /* Named page: applies to Report 9 only (browsers without named pages keep the default from js/app.js) */
+  @page report9 {
+    size: A4 landscape;
+    margin: 9mm 9mm 10mm;
+  }
+
+  .report9-paper {
+    page: report9;
+    padding: 0 1px !important;
+  }
+
+  .report9-paper .report9-table {
+    width: 100% !important;
+    table-layout: fixed !important;
+    border-collapse: collapse !important;
+    font-size: 9pt !important;
+    line-height: 1.45 !important;
+    margin-bottom: 0 !important;
+  }
+
+  .report9-paper .report9-table th,
+  .report9-paper .report9-table td {
+    border: 0.75pt solid #1e293b !important;
+    padding: 3px 4px !important;
+  }
+
+  .report9-paper .report9-table thead {
+    display: table-header-group !important;
+  }
+
+  .report9-paper .report9-table tr,
+  .report9-paper .report9-table tbody.report9-group-start {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .report9-paper .report9-table .type-group-row {
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
+
+  .report9-paper .official-doc-footer {
+    margin-top: 10px !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+}

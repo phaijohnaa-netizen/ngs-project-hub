@@ -634,44 +634,53 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
   } else if (templateId === 'report9') {
     title = 'លទ្ធផលសរុបតាមប្រភេទប្រធានបទ';
     let rowNum = 1;
-    const groupBodies = buildProjectTypeGroups(agg.projects)
-      .map(
-        (g) => `
-        <tbody>
-          <tr class="type-group-row">
-            <td colspan="8">ប្រភេទប្រធានបទ៖ ${escapeHtml(g.projectType)} (${g.projects.length} គម្រោង)</td>
-          </tr>
-          ${g.projects
-            .map(
-              (p) => `
+    const renderRow = (p, projectType) => `
               <tr>
                 <td class="text-center">${rowNum++}</td>
                 <td class="text-center"><strong>${escapeHtml(p.code)}</strong></td>
                 <td>${escapeHtml(p.subjectKm)}</td>
                 <td>${escapeHtml(p.mentorNameKm || p.mentorNameEn)}</td>
                 <td>${escapeHtml(p.topicKm || p.topicEn || '-')}</td>
-                <td>${escapeHtml(g.projectType)}</td>
+                <td>${escapeHtml(projectType)}</td>
                 <td class="text-center"><strong>${p.finalScore !== null ? p.finalScore : '-'}</strong></td>
                 <td class="text-center"><strong>${escapeHtml(p.result || (p.evalStatus === EVAL_PENDING ? EVAL_PENDING : '-'))}</strong></td>
-              </tr>`
-            )
-            .join('')}
-        </tbody>`
-      )
+              </tr>`;
+    // The group header shares an unbreakable <tbody> with its first row, so it is never left alone at a page bottom
+    const groupBodies = buildProjectTypeGroups(agg.projects)
+      .map((g) => {
+        const [first, ...rest] = g.projects.map((p) => renderRow(p, g.projectType));
+        return `
+        <tbody class="report9-group-start">
+          <tr class="type-group-row">
+            <td colspan="8">ប្រភេទប្រធានបទ៖ ${escapeHtml(g.projectType)} (${g.projects.length} គម្រោង)</td>
+          </tr>${first}
+        </tbody>
+        ${rest.length ? `<tbody>${rest.join('')}</tbody>` : ''}`;
+      })
       .join('');
 
     bodyHtml = `
-      <table class="official-table official-table-dense">
+      <table class="official-table official-table-dense report9-table">
+        <colgroup>
+          <col style="width:4.5%;" />
+          <col style="width:10%;" />
+          <col style="width:10.5%;" />
+          <col style="width:12.5%;" />
+          <col />
+          <col style="width:15.5%;" />
+          <col style="width:8%;" />
+          <col style="width:8.5%;" />
+        </colgroup>
         <thead>
           <tr>
-            <th style="width:5%;">ល.រ</th>
-            <th style="width:10%;">លេខកូដ</th>
-            <th style="width:12%;">មុខវិជ្ជា</th>
-            <th style="width:14%;">ឈ្មោះគ្រូដឹកនាំ</th>
+            <th>ល.រ</th>
+            <th>លេខកូដ</th>
+            <th>មុខវិជ្ជា</th>
+            <th>ឈ្មោះគ្រូដឹកនាំ</th>
             <th>ប្រធានបទ</th>
-            <th style="width:13%;">ប្រភេទ</th>
-            <th style="width:9%;">ពិន្ទុវាយតម្លៃ</th>
-            <th style="width:9%;">លទ្ធផល</th>
+            <th>ប្រភេទ</th>
+            <th>ពិន្ទុវាយតម្លៃ</th>
+            <th>លទ្ធផល</th>
           </tr>
         </thead>
         ${groupBodies || '<tbody><tr><td colspan="8" class="text-center">មិនមានទិន្នន័យ</td></tr></tbody>'}
@@ -753,7 +762,7 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
   }
 
   return `
-    <div class="official-paper paper-${orientation}">
+    <div class="official-paper paper-${orientation}${templateId === 'report9' ? ' report9-paper' : ''}">
       ${renderOfficialHeader(title, settings)}
       ${bodyHtml}
       ${renderOfficialFooter(settings)}
