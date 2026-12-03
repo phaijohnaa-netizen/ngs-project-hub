@@ -303,7 +303,7 @@ export function isOwnSupportProject(project, member) {
 
 /**
  * Aggregate Mentors with their subject, club count, and Support Committee assignment for a round.
- * Supports both mentor-level `support` docs and project-level `supportCommitteeId` (including split quotas).
+ * Supports both mentor-level `support` docs and project-level `supportCommitteeId` (including older split data).
  */
 export function groupMentorsForSupport(projects = [], supportAssignments = [], round = 'ជុំទី១') {
   const rowMap = new Map();
@@ -409,94 +409,116 @@ function shuffled(list, random) {
   return out;
 }
 
+// Largest gap in total projects between members before subject matches are traded for balance
+const SUPPORT_MAX_SPREAD = 3;
+// How far above the average load a member may go while taking same-subject mentors
+const SUPPORT_SUBJECT_OVERSHOOT = 1;
+
 /**
- * Match every project to one member, optimising in this order:
- *  1. Never a member's own mentored project (hard rule).
- *  2. Even workload across members.
- *  3. As many same-subject matches as possible.
- * Remaining ties (including which other-subject member fills a slot) are random.
- *
- * Projects are added one at a time along the cheapest reassignment chain, so an earlier
- * choice is moved whenever that gives a better overall result.
+ * Bundle projects into one indivisible unit per mentor. Mentors are matched by normalized
+ * name, so duplicate accounts of one person stay together. A project with no mentor is its own unit.
+ */
+function buildMentorUnits(projects) {
+  const units = new Map();
+  for (const p of projects) {
+    const key = normalizeKhmerNameKey(p.mentorNameKm || p.mentorNameEn) || p.mentorId || p;
+    if (!units.has(key)) units.set(key, []);
+    units.get(key).push(p);
+  }
+  return Array.from(units.values());
+}
+
+/**
+ * Give every mentor unit to exactly one member:
+ *  1. Never to the mentor themselves (hard rule).
+ *  2. Same-subject mentors first, while the member stays near the average load.
+ *  3. Remaining mentors, largest first, to the member with the lowest total.
+ *  4. Move or swap whole mentors until totals are within SUPPORT_MAX_SPREAD where possible.
+ * Ties are random.
  */
 function matchSupportMembers(projects, members, random) {
-  // A load step must always outweigh any possible total of cross-subject costs
-  const loadWeight = projects.length + 1;
-  const owned = new Map(members.map((m) => [m.id, []]));
-  // Precomputed once: name normalization is too slow to repeat inside the search loop
-  const costs = new Map(
-    projects.map((p) => [
-      p,
-      new Map(
-        members.map((m) => {
-          if (isOwnSupportProject(p, m)) return [m.id, Infinity];
-          const subj = canonicalSubjectKey(m.subjectKm);
-          return [m.id, subj && subj === canonicalSubjectKey(p.subjectKm) ? 0 : 1];
-        })
-      ),
-    ])
-  );
-  const subjectCost = (p, m) => costs.get(p).get(m.id);
+  const units = shuffled(buildMentorUnits(projects), random).map((list) => {
+    const eligible = members.filter((m) => !list.some((p) => isOwnSupportProject(p, m)));
+    if (eligible.length === 0) {
+      throw new Error(
+        `គ្រូដឹកនាំ ${list[0].mentorNameKm || list[0].mentorNameEn} មិនមានគណៈកម្មការជួយគាំទ្រផ្សេងទេ។ សូមជ្រើសរើសសមាជិកបន្ថែម។`
+      );
+    }
+    const subjects = list.map((p) => canonicalSubjectKey(p.subjectKm));
+    const sameSubject = new Map(
+      members.map((m) => {
+        const subj = canonicalSubjectKey(m.subjectKm);
+        return [m.id, subj ? subjects.filter((s) => s === subj).length : 0];
+      })
+    );
+    return { projects: list, size: list.length, eligible, sameSubject, owner: null };
+  });
+  // Stable sort keeps the shuffled order among mentors of equal size
+  units.sort((a, b) => b.size - a.size);
 
-  for (const project of shuffled(projects, random)) {
-    const order = shuffled(members, random);
-    const dist = new Map(order.map((m) => [m.id, subjectCost(project, m)]));
-    const via = new Map();
+  const load = new Map(members.map((m) => [m.id, 0]));
+  const assign = (unit, member) => {
+    if (unit.owner) load.set(unit.owner.id, load.get(unit.owner.id) - unit.size);
+    unit.owner = member;
+    load.set(member.id, load.get(member.id) + unit.size);
+  };
+  const lightest = (candidates) =>
+    shuffled(candidates, random).reduce((best, m) => (load.get(m.id) < load.get(best.id) ? m : best));
 
-    // Bellman-Ford over members: member `from` may hand one of its projects to member `to`
-    let changed = true;
-    for (let pass = 1; changed && pass < order.length; pass++) {
-      changed = false;
-      for (const from of order) {
-        for (const moved of owned.get(from.id)) {
-          const base = dist.get(from.id) - subjectCost(moved, from);
-          for (const to of order) {
-            if (to.id === from.id) continue;
-            const next = base + subjectCost(moved, to);
-            if (next < dist.get(to.id)) {
-              dist.set(to.id, next);
-              via.set(to.id, { from, moved });
-              changed = true;
-            }
+  const cap = Math.ceil(projects.length / members.length) + SUPPORT_SUBJECT_OVERSHOOT;
+  for (const unit of units) {
+    const matches = unit.eligible.filter(
+      (m) => unit.sameSubject.get(m.id) > 0 && load.get(m.id) + unit.size <= cap
+    );
+    if (matches.length) assign(unit, lightest(matches));
+  }
+  for (const unit of units) {
+    if (!unit.owner) assign(unit, lightest(unit.eligible));
+  }
+
+  // Each step strictly lowers the sum of squared loads, so this always terminates
+  for (;;) {
+    const totals = Array.from(load.values());
+    const max = Math.max(...totals);
+    const min = Math.min(...totals);
+    if (max - min <= SUPPORT_MAX_SPREAD) break;
+
+    let best = null;
+    for (const unit of units) {
+      const from = unit.owner;
+      for (const to of unit.eligible) {
+        const gap = load.get(from.id) - load.get(to.id);
+        if (gap <= 0 || (load.get(from.id) !== max && load.get(to.id) !== min)) continue;
+        // null = plain move; otherwise swap with one of the receiver's mentors
+        for (const back of [null, ...units.filter((u) => u.owner === to && u.eligible.includes(from))]) {
+          const shift = unit.size - (back?.size || 0);
+          if (shift <= 0 || shift >= gap) continue;
+          const lost =
+            unit.sameSubject.get(from.id) - unit.sameSubject.get(to.id) +
+            (back ? back.sameSubject.get(to.id) - back.sameSubject.get(from.id) : 0);
+          const gain = shift * (gap - shift);
+          if (!best || lost < best.lost || (lost === best.lost && gain > best.gain)) {
+            best = { unit, back, from, to, lost, gain };
           }
         }
       }
     }
-
-    let end = null;
-    let best = Infinity;
-    for (const m of order) {
-      const total = dist.get(m.id) + owned.get(m.id).length * loadWeight;
-      if (total < best) {
-        best = total;
-        end = m;
-      }
-    }
-    if (!end) {
-      throw new Error(
-        `គម្រោង ${project.code} មិនមានគណៈកម្មការជួយគាំទ្រដែលមិនមែនជាគ្រូដឹកនាំ ${project.mentorNameKm} ទេ។ សូមជ្រើសរើសសមាជិកបន្ថែម។`
-      );
-    }
-
-    let current = end;
-    while (via.has(current.id)) {
-      const { from, moved } = via.get(current.id);
-      owned.get(from.id).splice(owned.get(from.id).indexOf(moved), 1);
-      owned.get(current.id).push(moved);
-      current = from;
-    }
-    owned.get(current.id).push(project);
+    if (!best) break;
+    assign(best.unit, best.to);
+    if (best.back) assign(best.back, best.from);
   }
 
+  const owned = new Map(members.map((m) => [m.id, []]));
+  for (const unit of units) owned.get(unit.owner.id).push(...unit.projects);
   return owned;
 }
 
 /**
- * Fair Support Committee Auto-Assignment (applies to every subject):
- * - No self-support: a member is never assigned to a project they mentor.
- * - Workload is balanced across all selected members.
- * - Same-subject (`subjectKm`) matches are used as much as availability allows.
- * - Remaining projects are filled randomly by members of other subjects.
+ * Fair Support Committee Auto-Assignment, by whole mentor (applies to every subject):
+ * - A mentor's projects are never split across support members.
+ * - No self-support: a member is never assigned to themselves as mentor.
+ * - Total projects are balanced across all selected members.
+ * - Same-subject (`subjectKm`) mentors are preferred within the balanced load.
  */
 export function computeSubjectPrioritySupportAssignments(projects = [], members = [], round = 'ជុំទី១', random = Math.random) {
   const roundProjects = projects
@@ -531,10 +553,9 @@ export function computeSubjectPrioritySupportAssignments(projects = [], members 
   for (const p of updatedProjects) {
     const mentorKey = p.mentorId || p.mentorNameKm || p.mentorNameEn;
     if (!mentorKey) continue;
-    const key = `${mentorKey}__${p.supportCommitteeId}`;
-    if (!docMap.has(key)) {
-      docMap.set(key, {
-        id: `sup_${round}_${mentorKey}_${p.supportCommitteeId}`,
+    if (!docMap.has(mentorKey)) {
+      docMap.set(mentorKey, {
+        id: `sup_${round}_${mentorKey}`,
         round,
         mentorId: mentorKey,
         mentorNameKm: p.mentorNameKm || p.mentorNameEn || '-',
@@ -545,7 +566,7 @@ export function computeSubjectPrioritySupportAssignments(projects = [], members 
         updatedAt: nowIso,
       });
     }
-    docMap.get(key).clubCount++;
+    docMap.get(mentorKey).clubCount++;
   }
 
   const supportDocs = Array.from(docMap.values());
