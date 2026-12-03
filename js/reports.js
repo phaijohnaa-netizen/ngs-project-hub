@@ -343,15 +343,49 @@ function renderOfficialFooter(settings) {
   `;
 }
 
-// ==================== REPORT 9 PAGINATION ====================
-// Safari/WebKit neither repeats <thead> nor keeps rows whole when it splits a table,
-// so Report 9 is cut into one complete table per A4 landscape page before printing.
-// Usable page height; leaves spare room below the 210mm sheet for browser print margins.
-const REPORT9_PAGE_HEIGHT_PX = (178 * 96) / 25.4;
+// ==================== REPORT PAGINATION (REPORTS 2 AND 9) ====================
+// Safari/WebKit neither repeats <thead> nor keeps rows or row groups whole when it splits a
+// table, so these reports are cut into one complete table per A4 page before printing.
+// Heights are the usable page height; they leave spare room for browser print margins.
+const mmToPx = (mm) => (mm * 96) / 25.4;
 
-export function paginateReport9(container) {
-  const paper = container?.querySelector('.report9-paper');
-  const table = paper?.querySelector('.report9-table');
+/** Report 9: a type header row stays with the row that follows it. */
+function report9Units(table) {
+  const units = [];
+  let pending = [];
+  Array.from(table.tBodies)
+    .flatMap((body) => Array.from(body.rows))
+    .forEach((row) => {
+      pending.push(row);
+      if (row.classList.contains('type-group-row')) return;
+      units.push(pending);
+      pending = [];
+    });
+  if (pending.length) units.push(pending);
+  return units;
+}
+
+const PAGINATED_REPORTS = [
+  {
+    name: 'report9',
+    pageHeight: mmToPx(178), // A4 landscape
+    unitsOf: report9Units,
+    fill: (pageTable, rows) => pageTable.appendChild(document.createElement('tbody')).append(...rows),
+  },
+  {
+    name: 'report2',
+    pageHeight: mmToPx(265), // A4 portrait
+    // A whole <tbody> is one unit, so a committee's rowspan cells never split
+    unitsOf: (table) => Array.from(table.tBodies, (body) => [body]),
+    fill: (pageTable, bodies) => pageTable.append(...bodies),
+  },
+];
+
+export function paginateReport(container) {
+  const config = PAGINATED_REPORTS.find((c) => container?.querySelector(`.${c.name}-paper`));
+  if (!config) return;
+  const paper = container.querySelector(`.${config.name}-paper`);
+  const table = paper.querySelector(`.${config.name}-table`);
   if (!table) return;
 
   // Measure off screen, so heights are real even while the reports view is hidden
@@ -369,40 +403,30 @@ export function paginateReport9(container) {
   const theadHeight = heightOf(thead);
   const footerHeight = footer ? heightOf(footer) + parseFloat(getComputedStyle(footer).marginTop) : 0;
 
-  // A unit never splits across pages; a type header row stays with the row that follows it
-  const units = [];
-  let pending = [];
-  Array.from(table.tBodies)
-    .flatMap((body) => Array.from(body.rows))
-    .forEach((row) => {
-      pending.push(row);
-      if (row.classList.contains('type-group-row')) return;
-      units.push(pending);
-      pending = [];
-    });
-  if (pending.length) units.push(pending);
-  const unitHeights = units.map((rows) => rows.reduce((sum, row) => sum + heightOf(row), 0));
+  // A unit never splits across pages
+  const units = config.unitsOf(table);
+  const unitHeights = units.map((nodes) => nodes.reduce((sum, node) => sum + heightOf(node), 0));
 
   const pages = [[]];
   let used = headerHeight + theadHeight;
-  units.forEach((rows, i) => {
-    // The last row travels with the signature footer, so the footer never sits alone
+  units.forEach((nodes, i) => {
+    // The last unit travels with the signature footer, so the footer never sits alone
     const needed = unitHeights[i] + (i === units.length - 1 ? footerHeight : 0);
-    if (pages[pages.length - 1].length && used + needed > REPORT9_PAGE_HEIGHT_PX) {
+    if (pages[pages.length - 1].length && used + needed > config.pageHeight) {
       pages.push([]);
       used = theadHeight;
     }
-    pages[pages.length - 1].push(...rows);
+    pages[pages.length - 1].push(...nodes);
     used += unitHeights[i];
   });
 
   const header = paper.querySelector('.official-doc-header');
-  const sheets = pages.map((rows, i) => {
+  const sheets = pages.map((nodes, i) => {
     const sheet = document.createElement('div');
-    sheet.className = 'report9-sheet';
+    sheet.className = `${config.name}-sheet`;
     const pageTable = table.cloneNode(false);
     pageTable.append(colgroup.cloneNode(true), thead.cloneNode(true));
-    pageTable.appendChild(document.createElement('tbody')).append(...rows);
+    config.fill(pageTable, nodes);
     if (i === 0 && header) sheet.appendChild(header);
     sheet.appendChild(pageTable);
     if (i === pages.length - 1 && footer) sheet.appendChild(footer);
@@ -497,7 +521,7 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
     const groupBodies = agg.supportGroups
       .map(
         (g) => `
-        <tbody class="committee-group-tbody">
+        <tbody class="support-group">
           ${g.mentors
             .map(
               (m, i) => `
@@ -516,15 +540,23 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
       .join('');
 
     bodyHtml = `
-      <table class="official-table official-table-support">
+      <table class="official-table official-table-support report2-table">
+        <colgroup>
+          <col style="width:7%;" />
+          <col style="width:24%;" />
+          <col style="width:21%;" />
+          <col style="width:9%;" />
+          <col style="width:9%;" />
+          <col style="width:30%;" />
+        </colgroup>
         <thead>
           <tr>
-            <th style="width:7%;">ល.រ</th>
-            <th style="width:24%;">ឈ្មោះគ្រូដឹកនាំ</th>
-            <th style="width:21%;">មុខវិជ្ជា</th>
-            <th style="width:9%;">ចំនួន</th>
-            <th style="width:9%;">សរុប</th>
-            <th style="width:30%;">គណៈកម្មការជួយគាំទ្រ</th>
+            <th>ល.រ</th>
+            <th>ឈ្មោះគ្រូដឹកនាំ</th>
+            <th>មុខវិជ្ជា</th>
+            <th>ចំនួន</th>
+            <th>សរុប</th>
+            <th>គណៈកម្មការជួយគាំទ្រ</th>
           </tr>
         </thead>
         ${groupBodies || '<tbody><tr><td colspan="6" class="text-center">មិនមានទិន្នន័យ</td></tr></tbody>'}
@@ -867,7 +899,7 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
   }
 
   return `
-    <div class="official-paper paper-${orientation}${templateId === 'report9' ? ' report9-paper' : ''}">
+    <div class="official-paper paper-${orientation}${['report2', 'report9'].includes(templateId) ? ` ${templateId}-paper` : ''}">
       ${renderOfficialHeader(title, settings)}
       ${bodyHtml}
       ${renderOfficialFooter(settings)}

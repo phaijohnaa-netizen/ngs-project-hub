@@ -139,7 +139,7 @@
   page-break-inside: avoid;
 }
 
-.official-table tbody.committee-group-tbody,
+.official-table tbody.support-group,
 .official-table tbody.grand-total-tbody {
   break-inside: avoid;
   page-break-inside: avoid;
@@ -430,7 +430,7 @@
 
   thead,
   tr,
-  .official-table tbody.committee-group-tbody,
+  .official-table tbody.support-group,
   .official-table tbody.grand-total-tbody,
   .official-subtable-wrap,
   .signature-block,
@@ -504,7 +504,7 @@
 }
 
 /* ==================== REPORT 9 LAYOUT (scoped to .report9-paper) ==================== */
-/* Screen and print share these sizes: paginateReport9() in js/reports.js measures rows
+/* Screen and print share these sizes: paginateReport() in js/reports.js measures rows
    on screen, so they must be exactly as tall as on paper. */
 .report9-paper.is-paged {
   width: fit-content !important;
@@ -589,6 +589,102 @@
   }
 
   .report9-paper .official-doc-footer {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+}
+
+/* ==================== REPORT 2 LAYOUT (scoped to .report2-paper) ==================== */
+/* Screen and print share these sizes: paginateReport() in js/reports.js measures row groups
+   on screen, so they must be exactly as tall as on paper. */
+.report2-paper.is-paged {
+  width: fit-content !important;
+  max-width: none !important;
+  min-height: 0 !important;
+}
+
+.report2-paper .report2-sheet,
+.report2-paper:not(.is-paged) {
+  width: 183mm;
+  padding-left: 3px;
+  padding-right: 3px;
+}
+
+.report2-paper .report2-sheet {
+  display: flow-root;
+  margin: 0 auto;
+}
+
+/* Separate borders: each cell draws its right and bottom line, the outer cells close the box */
+.report2-paper .report2-table {
+  width: 100% !important;
+  table-layout: fixed !important;
+  border-collapse: separate !important;
+  border-spacing: 0 !important;
+  font-size: 10pt !important;
+  line-height: 1.5 !important;
+  margin-bottom: 0 !important;
+}
+
+.report2-paper .report2-table th,
+.report2-paper .report2-table td {
+  border: solid #000 !important;
+  border-width: 0 1px 1px 0 !important;
+  padding: 4px 6px !important;
+}
+
+.report2-paper .report2-table thead th {
+  border-top-width: 1px !important;
+}
+
+.report2-paper .report2-table tr > :first-child {
+  border-left-width: 1px !important;
+}
+
+.report2-paper .official-doc-footer {
+  margin-top: 12px !important;
+}
+
+.report2-paper .official-doc-footer .sig-space {
+  height: 48px !important;
+}
+
+@media screen {
+  .report2-paper .report2-sheet + .report2-sheet {
+    margin-top: 16px;
+    padding-top: 16px;
+    border-top: 2px dashed #94a3b8;
+  }
+}
+
+@media print {
+  @page report2 {
+    size: A4 portrait;
+    margin: 9mm 9mm 10mm;
+  }
+
+  .report2-paper {
+    page: report2;
+    padding: 0 !important;
+  }
+
+  .report2-paper.is-paged {
+    width: 100% !important;
+  }
+
+  .report2-paper .report2-sheet:not(:last-child) {
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .report2-paper .report2-table thead {
+    display: table-header-group !important;
+  }
+
+  .report2-paper .report2-table tbody.support-group,
+  .report2-paper .report2-table tbody.grand-total-tbody,
+  .report2-paper .report2-table tr,
+  .report2-paper .official-doc-footer {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }

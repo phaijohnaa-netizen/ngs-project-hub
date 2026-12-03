@@ -125,7 +125,7 @@ import {
   getTemplateOrientation,
   loadReportSettings,
   renderMonthlyMentorReportHtml,
-  paginateReport9,
+  paginateReport,
   renderOfficialReportHtml,
   saveReportSettings,
 } from './reports.js';
@@ -2777,12 +2777,12 @@ function renderReportsPreviewOnly() {
     state.supportAssignments,
     state.reportSettings
   );
-  paginateReport9(container);
+  paginateReport(container);
 }
 
-// Report 9 page breaks depend on row heights, so measure again once late web fonts arrive
+// Report 2 and 9 page breaks depend on row heights, so measure again once late web fonts arrive
 document.fonts?.addEventListener('loadingdone', () => {
-  if (state.activeReportTemplate === 'report9') renderReportsPreviewOnly();
+  if (['report2', 'report9'].includes(state.activeReportTemplate)) renderReportsPreviewOnly();
 });
 
 // ==================== PHASE 2: MONTHLY MENTOR REPORT ====================
