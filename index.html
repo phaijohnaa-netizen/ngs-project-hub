@@ -9,8 +9,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Battambang:wght@400;700&family=Moul&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=2026-12-03.5" />
-  <link rel="stylesheet" href="css/print.css?v=2026-12-03.5" />
+  <link rel="stylesheet" href="css/styles.css?v=2026-12-04.1" />
+  <link rel="stylesheet" href="css/print.css?v=2026-12-04.1" />
   <!-- SheetJS (xlsx) CDN for Official Excel Import & Sample Template -->
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head>
@@ -1033,22 +1033,28 @@
               <option value="2">គណៈកម្មការវាយតម្លៃទី២ (Evaluator 2)</option>
             </select>
           </div>
-          <div class="form-group">
+          <div class="form-group three-part-only hidden">
+            <label for="score-interview-date">កាលបរិច្ឆេទសម្ភាស</label>
+            <input type="date" id="score-interview-date" class="input-control" />
+          </div>
+          <div class="form-group direct-score-only">
             <label for="score-book-total">📘 សៀវភៅរបាយការណ៍ (Part A: 0–100)</label>
             <input type="number" id="score-book-total" class="input-control" min="0" max="100" step="0.5" placeholder="ឧ. 85" />
           </div>
-          <div class="form-group">
+          <div class="form-group direct-score-only">
             <label for="score-video-total">🎬 វីដេអូបង្ហាញស្នាដៃ (Part B: 0–100)</label>
             <input type="number" id="score-video-total" class="input-control" min="0" max="100" step="0.5" placeholder="ឧ. 90" />
           </div>
           <div class="form-group">
-            <label for="score-input-value">ពិន្ទុសរុប (0 – 100) *</label>
+            <label for="score-input-value" id="score-total-label">ពិន្ទុសរុប (0 – 100) *</label>
             <input type="number" id="score-input-value" class="input-control" min="0" max="100" step="0.5" required placeholder="ឧ. 87.5" />
           </div>
         </div>
 
         <!-- Expandable Part A: Book/Report Rubric (20 items × 5 = 100) -->
-        <details id="rubric-book-details" class="rubric-accordion">
+        <div id="rubric-3part" class="three-part-only hidden"></div>
+
+        <details id="rubric-book-details" class="rubric-accordion direct-score-only">
           <summary class="rubric-summary">
             <span>📘 Part A — លក្ខណៈវិនិច្ឆ័យសៀវភៅរបាយការណ៍ (២០ ចំណុច × ៥ = ១០០ ពិន្ទុ)</span>
             <span id="rubric-book-badge" class="badge badge-primary">0 / 100</span>
@@ -1057,7 +1063,7 @@
         </details>
 
         <!-- Expandable Part B: Video Presentation Rubric (13 items = 100) -->
-        <details id="rubric-video-details" class="rubric-accordion">
+        <details id="rubric-video-details" class="rubric-accordion direct-score-only">
           <summary class="rubric-summary">
             <span>🎬 Part B — លក្ខណៈវិនិច្ឆ័យវីដេអូបង្ហាញស្នាដៃ (១៣ ចំណុច • ១០០ ពិន្ទុ)</span>
             <span id="rubric-video-badge" class="badge badge-info">0 / 100</span>
@@ -1066,7 +1072,7 @@
         </details>
 
         <div class="form-group" style="margin-top:10px;">
-          <label for="score-comment-input">មតិយោបល់ (Comment - Optional)</label>
+          <label for="score-comment-input">មតិ / យោបល់ (Comment - Optional)</label>
           <textarea id="score-comment-input" class="input-control" rows="3" placeholder="សរសេរមតិយោបល់ឬចំណុចកែលម្អសម្រាប់ក្រុមសិស្ស..."></textarea>
         </div>
 
@@ -1353,10 +1359,10 @@
        Add new js/ modules to the list below. -->
   <script>
     (() => {
-      const APP_VERSION = '2026-12-03.6';
+      const APP_VERSION = '2026-12-04.2';
       const modules = [
         'app', 'auth', 'constants', 'db', 'evaluators', 'firebase-config',
-        'importer', 'khmer-date', 'projects', 'reports', 'scoring',
+        'importer', 'khmer-date', 'projects', 'reports', 'rubrics', 'scoring',
       ];
       const importMap = document.createElement('script');
       importMap.type = 'importmap';

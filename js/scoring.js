@@ -7,6 +7,7 @@ import { dbAdapter, draftManager } from './firebase-config.js';
 import { BOOK_REPORT_RUBRIC, EVAL_READY, VIDEO_PRESENTATION_RUBRIC } from './constants.js';
 import { canManageCommittee, canViewAllScoring, getUserEvaluatorSlot } from './auth.js';
 import { applyEvaluationRules, normalizeProjectRecord } from './projects.js';
+import { getThreePartRubric } from './rubrics.js';
 
 /**
  * Parse and validate a score value (0..100 or null).
@@ -81,6 +82,34 @@ export function computeRubricTotals({ bookItems = {}, videoItems = {}, bookScore
 }
 
 /**
+ * Totals for the official 3-part rubric. Item values are clamped to 0..max; blanks are not answers.
+ * combinedScore = (Part I + Part II + Part III) / 3, only once every question is answered.
+ */
+export function computeThreePartTotals(rubric, values = {}) {
+  const items = {};
+  const parts = rubric.parts.map((part) => {
+    let sum = 0;
+    let answered = 0;
+    for (const item of part.items) {
+      const raw = values?.[item.id];
+      if (raw === '' || raw === null || raw === undefined || Number.isNaN(Number(raw))) continue;
+      const clamped = Number(Math.max(0, Math.min(item.max, Number(raw))).toFixed(2));
+      items[item.id] = clamped;
+      sum += clamped;
+      answered += 1;
+    }
+    return { key: part.key, total: Number(sum.toFixed(2)), answered, count: part.items.length };
+  });
+  const answered = parts.reduce((n, p) => n + p.answered, 0);
+  const count = parts.reduce((n, p) => n + p.count, 0);
+  const isComplete = answered === count;
+  const combinedScore = isComplete
+    ? Number((parts.reduce((n, p) => n + p.total, 0) / parts.length).toFixed(2))
+    : null;
+  return { type: rubric.type, items, parts, answered, count, isComplete, combinedScore };
+}
+
+/**
  * Compute rawAverage, finalScore (after penalty, clamped >= 0) and result.
  * See applyEvaluationRules for how the evaluation status affects the result.
  */
@@ -152,8 +181,9 @@ export function getScoringProjectsForUser(allProjects = [], user, round = '') {
 /**
  * Submit score (0-100) and optional comment for Evaluator 1 or Evaluator 2,
  * then recalculate average, penalty, Pass/Fail, and round rankings.
+ * Projects with a 3-part rubric take their score from evalForm; others use score / rubric.
  */
-export async function submitProjectScore({ projectId, slot, score, comment = '', rubric = null }, actor) {
+export async function submitProjectScore({ projectId, slot, score, comment = '', rubric = null, evalForm = null }, actor) {
   // Read the latest state of ONLY this project (never trust a stale list cache for a write)
   const freshDoc = await dbAdapter.getDocFresh('projects', projectId);
   if (!freshDoc) throw new Error('រកមិនឃើញគម្រោងទេ។');
@@ -171,11 +201,41 @@ export async function submitProjectScore({ projectId, slot, score, comment = '',
     throw new Error('អ្នកមិនត្រូវបានចាត់តាំងជាគណៈកម្មការវាយតម្លៃសម្រាប់គម្រោងនេះទេ។');
   }
 
-  const rubricCalc = rubric ? computeRubricTotals(rubric) : null;
-  const effectiveScore = score !== '' && score !== null && score !== undefined ? score : rubricCalc?.combinedScore;
+  const threePart = getThreePartRubric(target);
+  const rubricCalc = !threePart && rubric ? computeRubricTotals(rubric) : null;
+  let effectiveScore = score !== '' && score !== null && score !== undefined ? score : rubricCalc?.combinedScore;
+  let cleanForm = null;
+
+  if (threePart) {
+    const calc3 = computeThreePartTotals(threePart, evalForm?.items);
+    const formKey = `evalForm${targetSlot}`;
+    cleanForm = { ...(target[formKey] || {}), interviewDate: String(evalForm?.interviewDate || '') };
+    if (calc3.answered === 0) {
+      // No rubric answers: keep an existing (older) score and update only comment / date
+      effectiveScore = target[`score${targetSlot}`];
+    } else if (!calc3.isComplete) {
+      throw new Error(`សូមបំពេញពិន្ទុឱ្យគ្រប់ទាំង ${calc3.count} សំណួរ (បានបំពេញ ${calc3.answered}/${calc3.count})។`);
+    } else {
+      effectiveScore = calc3.combinedScore;
+      const [part1, part2, part3] = calc3.parts;
+      Object.assign(cleanForm, {
+        type: calc3.type,
+        items: calc3.items,
+        part1Total: part1.total,
+        part2Total: part2.total,
+        part3Total: part3.total,
+        total: calc3.combinedScore,
+      });
+    }
+  }
+
   const parsedScore = parseScore(effectiveScore);
   if (parsedScore === null) {
-    throw new Error('សូមបញ្ចូលពិន្ទុពី 0 ដល់ 100 (ឬបំពេញពិន្ទុ Part A / Part B)។');
+    throw new Error(
+      threePart
+        ? 'សូមបំពេញពិន្ទុតាមសំណួរទាំងបីផ្នែក។'
+        : 'សូមបញ្ចូលពិន្ទុពី 0 ដល់ 100 (ឬបំពេញពិន្ទុ Part A / Part B)។'
+    );
   }
 
   const cleanRubric = rubricCalc
@@ -192,10 +252,12 @@ export async function submitProjectScore({ projectId, slot, score, comment = '',
     target.score1 = parsedScore;
     target.comment1 = String(comment || '').trim();
     if (cleanRubric) target.rubric1 = cleanRubric;
+    if (cleanForm) target.evalForm1 = cleanForm;
   } else {
     target.score2 = parsedScore;
     target.comment2 = String(comment || '').trim();
     if (cleanRubric) target.rubric2 = cleanRubric;
+    if (cleanForm) target.evalForm2 = cleanForm;
   }
   target.updatedAt = new Date().toISOString();
 
@@ -215,10 +277,12 @@ export async function submitProjectScore({ projectId, slot, score, comment = '',
     fields.score1 = calc.score1;
     fields.comment1 = target.comment1;
     if (cleanRubric) fields.rubric1 = cleanRubric;
+    if (cleanForm) fields.evalForm1 = cleanForm;
   } else {
     fields.score2 = calc.score2;
     fields.comment2 = target.comment2;
     if (cleanRubric) fields.rubric2 = cleanRubric;
+    if (cleanForm) fields.evalForm2 = cleanForm;
   }
 
   const saved = await dbAdapter.mergeDocFields('projects', target.id, fields);

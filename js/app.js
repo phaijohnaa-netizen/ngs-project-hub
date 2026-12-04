@@ -113,12 +113,14 @@ import {
 } from './evaluators.js';
 import {
   computeRubricTotals,
+  computeThreePartTotals,
   getScoringProgress,
   getScoringProjectsForUser,
   recalculateProjectScoreFields,
   recalculateRanksByRound,
   submitProjectScore,
 } from './scoring.js';
+import { getThreePartRubric } from './rubrics.js';
 import {
   createDefaultMentorReport,
   exportFullExcelWorkbook,
@@ -1481,6 +1483,7 @@ function renderScoringView() {
 }
 
 let activeScoringProject = null;
+let activeThreePart = null; // 3-part rubric of the open project, or null for direct score entry
 
 function updateScoringLivePreview() {
   if (!activeScoringProject) return;
@@ -1495,6 +1498,15 @@ function updateScoringLivePreview() {
   };
   const calc = recalculateProjectScoreFields(draft);
   const box = $('score-live-preview');
+
+  if (activeThreePart) {
+    const form = computeThreePartTotals(activeThreePart, collectEvalFormPayload().items);
+    if (form.answered > 0 && !form.isComplete) {
+      box.className = 'completeness-bar badge-info';
+      box.textContent = `បានបំពេញ ${form.answered}/${form.count} សំណួរ — សូមបំពេញឱ្យគ្រប់ដើម្បីគណនាពិន្ទុសរុប និងរក្សាទុក។`;
+      return;
+    }
+  }
 
   if (calc.finalScore === null) {
     box.className = 'completeness-bar badge-info';
@@ -1609,6 +1621,63 @@ function syncRubricTotalsToInputs(source = 'items') {
   return calc;
 }
 
+function renderThreePartRubric(rubric, values = {}) {
+  $('rubric-3part').innerHTML = rubric.parts
+    .map((part) => {
+      const max = part.items[0].max;
+      return `
+        <details class="rubric-accordion" open>
+          <summary class="rubric-summary">
+            <span class="rubric-part-title">${escapeHtml(part.titleKm)} (${part.items.length} សំណួរ × ${max} = ${part.items.length * max} ពិន្ទុ)</span>
+            <span id="eval3-badge-${part.key}" class="badge badge-primary"></span>
+          </summary>
+          <div class="rubric-grid rubric-grid-single">${part.items
+            .map(
+              (item) => `
+            <div class="rubric-item-row">
+              <label for="eval3_${item.id}"><strong>${item.no}.</strong> ${escapeHtml(item.labelKm)} <span class="text-muted">(0–${item.max})</span></label>
+              <input type="number" id="eval3_${item.id}" class="input-control rubric-item-input eval3-input" data-eval-id="${item.id}" min="0" max="${item.max}" step="0.5" value="${escapeHtml(values?.[item.id] ?? '')}" />
+            </div>`
+            )
+            .join('')}
+          </div>
+        </details>`;
+    })
+    .join('');
+}
+
+function collectEvalFormPayload() {
+  const items = {};
+  document.querySelectorAll('#rubric-3part .eval3-input').forEach((inp) => {
+    if (inp.value !== '') items[inp.dataset.evalId] = Number(inp.value);
+  });
+  return { items, interviewDate: $('score-interview-date').value };
+}
+
+function syncThreePartTotals() {
+  const calc = computeThreePartTotals(activeThreePart, collectEvalFormPayload().items);
+  for (const part of calc.parts) {
+    $(`eval3-badge-${part.key}`).textContent = `${part.total} / 100 • ${part.answered}/${part.count}`;
+  }
+  const slot = Number($('score-slot-select').value);
+  const savedScore = activeScoringProject[`score${slot}`] ?? '';
+  $('score-input-value').value = calc.answered === 0 ? savedScore : (calc.combinedScore ?? '');
+  updateScoringLivePreview();
+}
+
+/** Show either the 3-part rubric (read-only total) or the direct score entry fields. */
+function applyScoringFormMode() {
+  const isThreePart = Boolean(activeThreePart);
+  document.querySelectorAll('#scoring-form .direct-score-only').forEach((el) => el.classList.toggle('hidden', isThreePart));
+  document.querySelectorAll('#scoring-form .three-part-only').forEach((el) => el.classList.toggle('hidden', !isThreePart));
+  const total = $('score-input-value');
+  total.readOnly = isThreePart;
+  total.step = isThreePart ? 'any' : '0.5';
+  total.placeholder = isThreePart ? 'គណនាស្វ័យប្រវត្តិ' : 'ឧ. 87.5';
+  $('score-total-label').textContent = isThreePart ? 'ពិន្ទុសរុប = (I + II + III) ÷ 3' : 'ពិន្ទុសរុប (0 – 100) *';
+  if (!isThreePart) $('rubric-3part').innerHTML = '';
+}
+
 function scheduleScoringDraftSave() {
   if (!state.activeScoringDraftKey) return;
   markUnsavedChanges(true);
@@ -1617,7 +1686,7 @@ function scheduleScoringDraftSave() {
     const saved = draftManager.saveDraft(state.activeScoringDraftKey, {
       score: $('score-input-value').value,
       comment: $('score-comment-input').value,
-      rubric: collectScoringRubricPayload(),
+      ...(activeThreePart ? { evalForm: collectEvalFormPayload() } : { rubric: collectScoringRubricPayload() }),
     });
     if (saved) {
       renderDraftStatusBanner(
@@ -1646,7 +1715,9 @@ function openScoringModal(project) {
   // Module & Round specific rubric guidance hint
   const modKey = inferProjectModule(project.module, project.projectType);
   const modHint = getModuleRubricHint(modKey);
-  const roundHint = ROUND_SCORING_GUIDANCE[project.round || 'ជុំទី១'] || '';
+  activeThreePart = getThreePartRubric(project);
+  const roundHint = activeThreePart ? '' : ROUND_SCORING_GUIDANCE[project.round || 'ជុំទី១'] || '';
+  applyScoringFormMode();
   if ($('scoring-module-hint')) {
     $('scoring-module-hint').innerHTML = `
       <div><strong>${escapeHtml(modHint.title)}</strong> • <span class="badge ${getProjectModuleMeta(modKey).badgeClass}">${escapeHtml(modKey || project.projectType || '-')}</span> <span class="badge badge-info">${escapeHtml(project.round || 'ជុំទី១')}</span></div>
@@ -1693,6 +1764,9 @@ function openScoringModal(project) {
     let videoScoreVal = savedRubric?.videoTotal ?? '';
     let bookItems = savedRubric?.bookItems || {};
     let videoItems = savedRubric?.videoItems || {};
+    const savedForm = s === 1 ? project.evalForm1 : project.evalForm2;
+    let formItems = savedForm?.items || {};
+    let interviewDate = savedForm?.interviewDate || '';
 
     if (!skipDraft) {
       const existingDraft = draftManager.loadDraft(state.activeScoringDraftKey);
@@ -1704,6 +1778,10 @@ function openScoringModal(project) {
           videoScoreVal = existingDraft.data.rubric.videoScore ?? videoScoreVal;
           bookItems = existingDraft.data.rubric.bookItems || bookItems;
           videoItems = existingDraft.data.rubric.videoItems || videoItems;
+        }
+        if (existingDraft.data.evalForm) {
+          formItems = existingDraft.data.evalForm.items || formItems;
+          interviewDate = existingDraft.data.evalForm.interviewDate ?? interviewDate;
         }
         markUnsavedChanges(true);
         renderDraftStatusBanner(
@@ -1726,7 +1804,13 @@ function openScoringModal(project) {
     if ($('score-video-total')) $('score-video-total').value = videoScoreVal;
     renderRubricItems('rubric-book-list', BOOK_REPORT_RUBRIC, bookItems, 'book');
     renderRubricItems('rubric-video-list', VIDEO_PRESENTATION_RUBRIC, videoItems, 'video');
-    syncRubricTotalsToInputs('init');
+    $('score-interview-date').value = interviewDate;
+    if (activeThreePart) {
+      renderThreePartRubric(activeThreePart, formItems);
+      syncThreePartTotals();
+    } else {
+      syncRubricTotalsToInputs('init');
+    }
   };
 
   slotSelect.onchange = () => syncSlotInputs(false);
@@ -2463,12 +2547,21 @@ function bindEvents() {
     scheduleScoringDraftSave();
   });
   $('scoring-form')?.addEventListener('input', (e) => {
+    if (e.target.classList.contains('eval3-input')) {
+      const { value, max } = e.target;
+      if (value !== '' && Number(value) > Number(max)) e.target.value = max;
+      if (value !== '' && Number(value) < 0) e.target.value = '0';
+      syncThreePartTotals();
+      scheduleScoringDraftSave();
+      return;
+    }
     if (e.target.classList.contains('rubric-item-input')) {
       syncRubricTotalsToInputs('items');
       scheduleScoringDraftSave();
     }
   });
   $('score-comment-input').addEventListener('input', scheduleScoringDraftSave);
+  $('score-interview-date').addEventListener('input', scheduleScoringDraftSave);
 
   $('scoring-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -2480,7 +2573,7 @@ function bindEvents() {
           slot: Number($('score-slot-select').value),
           score: $('score-input-value').value,
           comment: $('score-comment-input').value,
-          rubric: collectScoringRubricPayload(),
+          ...(activeThreePart ? { evalForm: collectEvalFormPayload() } : { rubric: collectScoringRubricPayload() }),
         },
         state.user
       );
