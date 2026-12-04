@@ -485,6 +485,61 @@
               </div>
             </div>
           </div>
+
+          <!-- Bulk Folder Link Import -->
+          <div class="card importer-card">
+            <div class="importer-header">
+              <div>
+                <h3 class="kh-heading section-title">📁 Import លីង Folder (Excel)</h3>
+                <p class="text-muted">ជួរឈរ <code>ឈ្មោះ Folder</code> (លេខកូដគម្រោង) និង <code>តំណភ្ជាប់ (Link)</code>។ ការនាំចូលនេះកែតែតំណភ្ជាប់របាយការណ៍ប៉ុណ្ណោះ។</p>
+              </div>
+            </div>
+
+            <div class="importer-controls">
+              <div class="form-group">
+                <label for="folder-link-campus">សាខា (Campus)</label>
+                <select id="folder-link-campus" class="input-control"></select>
+              </div>
+              <div class="form-group">
+                <label for="folder-link-round">ជុំ (Round)</label>
+                <select id="folder-link-round" class="input-control">
+                  <option value="ជុំទី១">ជុំទី១</option>
+                  <option value="ជុំទី២">ជុំទី២</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <input type="file" id="folder-link-file-input" class="hidden" accept=".xlsx" />
+                <button type="button" id="folder-link-pick-btn" class="btn btn-primary">📁 Import លីង Folder (Excel)</button>
+              </div>
+            </div>
+
+            <div id="folder-link-preview-area" class="import-preview-area hidden">
+              <div class="stats-grid compact-stats">
+                <div class="stat-card">
+                  <div class="stat-label">រកឃើញត្រូវគ្នា (គម្រោង)</div>
+                  <div class="stat-value text-primary" id="folder-link-stat-matched">0</div>
+                </div>
+                <div class="stat-card">
+                  <div class="stat-label">មិនត្រូវគ្នា</div>
+                  <div class="stat-value text-danger" id="folder-link-stat-unmatched">0</div>
+                </div>
+                <div class="stat-card">
+                  <div class="stat-label">នឹងរក្សាទុក</div>
+                  <div class="stat-value" id="folder-link-stat-update">0</div>
+                </div>
+              </div>
+
+              <div id="folder-link-summary" class="completeness-bar badge-info"></div>
+              <div id="folder-link-warning" class="alert alert-danger hidden"></div>
+
+              <div class="import-confirm-bar">
+                <div class="form-actions">
+                  <button type="button" id="folder-link-cancel-btn" class="btn btn-outline">បោះបង់</button>
+                  <button type="button" id="folder-link-confirm-btn" class="btn btn-primary">បញ្ជាក់ការរក្សាទុកតំណភ្ជាប់</button>
+                </div>
+              </div>
+            </div>
+          </div>
         </section>
 
         <!-- ========== VIEW 5: COMMITTEE ASSIGNMENT (STEP 2) ========== -->
@@ -827,6 +882,8 @@
                   <input type="text" id="mr-academic-year" class="input-control" value="២០២៦-២០២៧" />
                 </div>
               </div>
+
+              <div id="mr-folder-bar" class="completeness-bar badge-info hidden"></div>
 
               <div id="mentor-report-draft-status" class="draft-status-bar hidden"></div>
 
@@ -1363,7 +1420,7 @@
        Add new js/ modules to the list below. -->
   <script>
     (() => {
-      const APP_VERSION = '2026-12-04.3';
+      const APP_VERSION = '2026-12-04.5';
       const modules = [
         'app', 'auth', 'constants', 'db', 'evaluators', 'firebase-config',
         'importer', 'khmer-date', 'projects', 'reports', 'rubrics', 'scoring',

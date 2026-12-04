@@ -7,7 +7,8 @@
  * - Previews parsed projects, unique mentors (auto-creating missing accounts), and duplicate students.
  */
 
-import { dbAdapter, generateId } from './firebase-config.js';
+import { dbAdapter, generateId, isUsingDemoMode } from './firebase-config.js';
+import { canImportExcel } from './auth.js';
 import {
   getSubjectByKm,
   getSubjectEn,
@@ -15,6 +16,7 @@ import {
   inferProjectModule,
   normalizeKhmerNameKey,
   normalizeText,
+  toSafeUrl,
 } from './constants.js';
 import {
   detectDuplicateStudents,
@@ -209,6 +211,9 @@ export async function parseOfficialExcel(arrayBuffer, selectedCampus = 'BT') {
   const existingProjects = await dbAdapter.getCollection('projects');
   const existingUsers = await dbAdapter.getCollection('users');
 
+  // matrix[0][0] is the first cell of the sheet range, which is needed to look up hyperlink cells
+  const origin = window.XLSX.utils.decode_range(sheet['!ref']).s;
+
   const parsedRows = [];
   const mentorMap = new Map();
   const rollingProjects = [...existingProjects];
@@ -245,6 +250,9 @@ export async function parseOfficialExcel(arrayBuffer, selectedCampus = 'BT') {
     }
 
     const rawCode = cellStr(row, COL.CODE);
+    const reportUrl = extractCellUrl(
+      sheet[window.XLSX.utils.encode_cell({ r: origin.r + r, c: origin.c + COL.REPORT_LINK })]
+    );
 
     // Match an already-stored project (same campus + code; or, if Excel has no code, same campus + topic + mentor)
     const matchedExisting = rawCode
@@ -277,7 +285,8 @@ export async function parseOfficialExcel(arrayBuffer, selectedCampus = 'BT') {
       projectType: canonicalProjectType(cellStr(row, COL.PROJECT_TYPE)),
       students,
       studentCount: students.length,
-      reportLink: cellStr(row, COL.REPORT_LINK),
+      reportLink: reportUrl || cellStr(row, COL.REPORT_LINK),
+      reportUrl, // real http(s) URL only; the only value allowed to replace a stored link
       shortList: cellStr(row, COL.SHORT_LIST) || 'រង់ចាំពិនិត្យ',
       existingProjectId: matchedExisting ? matchedExisting.id : null,
       duplicateCodeInFile,
@@ -459,12 +468,13 @@ export async function commitExcelImport(preview, { skipDuplicates = false } = {}
     if (match) {
       // UPDATE in place: keep id, round, evaluators, scores, evalStatus, createdAt and any other
       // stored fields (via ...match). Excel-owned fields below are overwritten with the real cell values so
-      // previously shifted values never survive a re-import. Only mentorId is preserved when already linked.
+      // previously shifted values never survive a re-import. mentorId is preserved when already linked, and
+      // reportLink is replaced only by a real http(s) URL (bulk-imported folder links survive a re-import).
       await dbAdapter.saveDoc('projects', {
         ...match,
         ...importFields,
         mentorId: mentorId || match.mentorId || '',
-        reportLink: row.reportLink,
+        reportLink: row.reportUrl || match.reportLink || '',
         shortList: row.shortList,
       });
       updatedProjects++;
@@ -548,3 +558,178 @@ export function downloadSampleExcelTemplate() {
   window.XLSX.utils.book_append_sheet(wb, ws, 'BT-ចុះឈ្មោះ');
   window.XLSX.writeFile(wb, 'NGS_BT_Registration_Sample.xlsx');
 }
+
+// ==================== BULK FOLDER-LINK IMPORT ====================
+// Sheet layout: `ល.រ` | `ឈ្មោះ Folder` (project code) | `តំណភ្ជាប់ (Link)` (hyperlinked cell)
+
+const FOLDER_HEADER_SCAN_ROWS = 15;
+const FOLDER_WRITE_CHUNK = 20;
+
+function findFolderLinkColumns(sheet) {
+  if (!sheet?.['!ref']) return null;
+  const range = window.XLSX.utils.decode_range(sheet['!ref']);
+  const lastHeaderRow = Math.min(range.e.r, range.s.r + FOLDER_HEADER_SCAN_ROWS - 1);
+  for (let r = range.s.r; r <= lastHeaderRow; r++) {
+    let codeCol = -1;
+    let linkCol = -1;
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      const cell = sheet[window.XLSX.utils.encode_cell({ r, c })];
+      const text = normalizeText(String(cell?.v ?? '')).replace(/\s+/g, '').toLowerCase();
+      if (text.includes('ឈ្មោះfolder')) codeCol = c;
+      else if (text.includes('តំណភ្ជាប់') || text.includes('link')) linkCol = c;
+    }
+    if (codeCol >= 0 && linkCol >= 0) return { headerRow: r, lastRow: range.e.r, codeCol, linkCol };
+  }
+  return null;
+}
+
+/** Real hyperlink target first; the cell text only when it is itself an http(s) URL. */
+function extractCellUrl(cell) {
+  for (const candidate of [cell?.l?.Target, cell?.v]) {
+    const raw = normalizeText(String(candidate ?? ''));
+    if (/^https?:\/\//i.test(raw)) {
+      const url = toSafeUrl(raw);
+      if (url) return url;
+    }
+  }
+  return '';
+}
+
+/**
+ * Parse a folder-link workbook into rows of { rowNumber, code, url } ('' url = no usable link).
+ */
+export function parseFolderLinkExcel(arrayBuffer) {
+  if (!window.XLSX) {
+    throw new Error('មិនអាចផ្ទុកបណ្ណាល័យ SheetJS (XLSX) បានទេ។ សូមពិនិត្យការតភ្ជាប់អ៊ីនធឺណិត។');
+  }
+  const workbook = window.XLSX.read(arrayBuffer, { type: 'array' });
+  for (const sheetName of workbook.SheetNames || []) {
+    const sheet = workbook.Sheets[sheetName];
+    const cols = findFolderLinkColumns(sheet);
+    if (!cols) continue;
+
+    const rows = [];
+    for (let r = cols.headerRow + 1; r <= cols.lastRow; r++) {
+      const codeCell = sheet[window.XLSX.utils.encode_cell({ r, c: cols.codeCol })];
+      const code = normalizeText(String(codeCell?.v ?? ''));
+      if (!code) continue;
+      const linkCell = sheet[window.XLSX.utils.encode_cell({ r, c: cols.linkCol })];
+      rows.push({ rowNumber: r + 1, code, url: extractCellUrl(linkCell) });
+    }
+    if (rows.length === 0) throw new Error(`Sheet "${sheetName}" មិនមានទិន្នន័យក្រោមជួរក្បាលតារាងទេ។`);
+    return { sheetName, rows };
+  }
+  throw new Error('រកមិនឃើញជួរក្បាលតារាង "ឈ្មោះ Folder" និង "តំណភ្ជាប់ (Link)" ក្នុងឯកសារ Excel ទេ។');
+}
+
+/**
+ * Match parsed rows to the project codes of ONE campus + round (exact first, then case-insensitive).
+ * Codes that are ambiguous (repeated in the file with different links, or shared by several
+ * projects) are never written.
+ */
+export function planFolderLinkImport(rows, projects, campus, round) {
+  const inScope = projects.filter((p) => p.campus === campus && (p.round || 'ជុំទី១') === round);
+  const exact = new Map();
+  const folded = new Map();
+  const addTo = (map, key, value) => map.set(key, [...(map.get(key) || []), value]);
+  for (const p of inScope) {
+    const code = normalizeText(p.code);
+    if (!code) continue;
+    addTo(exact, code, p);
+    addTo(folded, code.toLowerCase(), p);
+  }
+
+  const byProjectId = new Map();
+  const unmatched = [];
+  const noLink = [];
+  const ambiguous = [];
+  for (const row of rows) {
+    const hits = exact.get(row.code) || folded.get(row.code.toLowerCase()) || [];
+    if (hits.length === 0) unmatched.push(row);
+    else if (hits.length > 1) ambiguous.push(row);
+    else if (!row.url) noLink.push(row);
+    else {
+      const project = hits[0];
+      const entry = byProjectId.get(project.id);
+      if (!entry) byProjectId.set(project.id, { project, row, urls: new Set([row.url]) });
+      else entry.urls.add(row.url);
+    }
+  }
+
+  const updates = [];
+  let unchanged = 0;
+  let replaced = 0;
+  for (const { project, row, urls } of byProjectId.values()) {
+    if (urls.size > 1) {
+      ambiguous.push(row);
+      continue;
+    }
+    const current = normalizeText(project.reportLink);
+    if (current === row.url) {
+      unchanged++;
+      continue;
+    }
+    if (current) replaced++;
+    updates.push({ projectId: project.id, code: project.code, url: row.url, previousUrl: current });
+  }
+
+  return {
+    campus,
+    round,
+    updates,
+    unmatched,
+    noLink,
+    ambiguous,
+    stats: {
+      totalRows: rows.length,
+      scopeProjects: inScope.length,
+      matched: updates.length + unchanged,
+      toUpdate: updates.length,
+      unchanged,
+      replaced,
+      unmatched: unmatched.length,
+      noLink: noLink.length,
+      ambiguous: ambiguous.length,
+    },
+  };
+}
+
+/** Parse the file and build the preview against freshly read projects. Writes nothing. */
+export async function previewFolderLinkImport(arrayBuffer, campus, round, user) {
+  if (!canImportExcel(user)) throw new Error('អ្នកគ្មានសិទ្ធិនាំចូលតំណភ្ជាប់ Folder ទេ។');
+  const { sheetName, rows } = parseFolderLinkExcel(arrayBuffer);
+  const projects = await dbAdapter.getCollection('projects', true);
+  return { sheetName, rows, ...planFolderLinkImport(rows, projects, campus, round) };
+}
+
+/**
+ * Save the previewed links. Merges ONLY reportLink + updatedAt into each project.
+ */
+export async function commitFolderLinkImport(preview, user) {
+  if (!canImportExcel(user)) throw new Error('អ្នកគ្មានសិទ្ធិនាំចូលតំណភ្ជាប់ Folder ទេ។');
+  // Re-plan on the latest data, so a project deleted since the preview is not re-created by the merge
+  const projects = await dbAdapter.getCollection('projects', true);
+  const { updates } = planFolderLinkImport(preview.rows, projects, preview.campus, preview.round);
+
+  // Offline mode rewrites one localStorage array per save, so it must write one at a time
+  const chunkSize = isUsingDemoMode() ? 1 : FOLDER_WRITE_CHUNK;
+  let saved = 0;
+  const failed = [];
+  for (let i = 0; i < updates.length; i += chunkSize) {
+    const chunk = updates.slice(i, i + chunkSize);
+    const results = await Promise.allSettled(
+      chunk.map((u) =>
+        dbAdapter.mergeDocFields('projects', u.projectId, {
+          reportLink: u.url,
+          updatedAt: new Date().toISOString(),
+        })
+      )
+    );
+    results.forEach((res, idx) => {
+      if (res.status === 'fulfilled') saved++;
+      else failed.push({ code: chunk[idx].code, message: res.reason?.message || String(res.reason) });
+    });
+  }
+  return { saved, failed };
+}
+

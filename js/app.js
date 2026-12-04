@@ -96,8 +96,10 @@ import {
 } from './projects.js';
 import {
   commitExcelImport,
+  commitFolderLinkImport,
   downloadSampleExcelTemplate,
   parseOfficialExcel,
+  previewFolderLinkImport,
 } from './importer.js';
 import {
   applyBTSupportCommitteePreset,
@@ -151,6 +153,7 @@ const state = {
   selectedEvaluatorIds: new Set(),
   selectedSupportIds: new Set(),
   importPreview: null,
+  folderLinkPreview: null,
   // 3-Layer Zero Data-Loss & Backup state
   hasUnsavedChanges: false,
   pendingRestoreBackup: null,
@@ -306,10 +309,10 @@ function renderPenaltyBadge(project) {
   return project.penalty ? `<span class="badge badge-danger">-${project.penalty} ពិន្ទុ</span>` : '';
 }
 
-function renderDriveLink(project, label = 'បើក Drive ↗', className = 'btn btn-outline btn-sm') {
+function renderDriveLink(project, label = '📁 បើក Folder', className = 'btn btn-outline btn-sm') {
   const url = toSafeUrl(project.reportLink);
   return url
-    ? `<a class="${className}" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+    ? `<a class="${className}" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" title="របាយការណ៍ & វីដេអូ">${label}</a>`
     : '';
 }
 
@@ -321,6 +324,7 @@ function populateDropdowns() {
   $('proj-campus').innerHTML = campusOpts;
   $('usr-campus').innerHTML = campusOpts;
   $('import-campus').innerHTML = campusOpts;
+  $('folder-link-campus').innerHTML = campusOpts;
 
   const subjectOpts = SUBJECTS.map(
     (s) => `<option value="${escapeHtml(s.km)}">${escapeHtml(s.km)} (${escapeHtml(s.code)})</option>`
@@ -1003,7 +1007,7 @@ function openProjectDetailModal(project) {
       <div class="detail-item"><div class="detail-label">ប្រភេទគម្រោង</div><div class="detail-value">${escapeHtml(project.projectType || '-')}</div></div>
       <div class="detail-item"><div class="detail-label">គ្រូដឹកនាំ</div><div class="detail-value">${escapeHtml(project.mentorNameKm)} (${escapeHtml(project.mentorNameEn)}) • ${escapeHtml(project.mentorPhone || '-')}</div></div>
       <div class="detail-item"><div class="detail-label">ការងារគម្រោង / ស្ថានភាព</div><div class="detail-value">${escapeHtml(project.evalStatus)} ${renderPenaltyBadge(project)} • ${project.isComplete ? 'ពេញលេញ' : 'មិនទាន់ពេញលេញ'}</div></div>
-      <div class="detail-item"><div class="detail-label">តំណភ្ជាប់របាយការណ៍</div><div class="detail-value">${renderDriveLink(project, 'បើកតំណភ្ជាប់ ↗', '') || 'មិនទាន់មាន'}</div></div>
+      <div class="detail-item"><div class="detail-label">តំណភ្ជាប់របាយការណ៍</div><div class="detail-value">${renderDriveLink(project, '📁 បើក Folder', '') || 'មិនទាន់មាន'}</div></div>
     </div>
     <h4 style="margin-bottom:8px;">បញ្ជីសិស្សចូលរួម (${project.students?.length || 0} នាក់)</h4>
     <div class="table-responsive">
@@ -1198,6 +1202,90 @@ function renderImportPreview(preview) {
       `;
     })
     .join('');
+}
+
+function resetFolderLinkImport() {
+  state.folderLinkPreview = null;
+  $('folder-link-file-input').value = '';
+  $('folder-link-preview-area').classList.add('hidden');
+}
+
+function renderFolderLinkPreview(preview) {
+  state.folderLinkPreview = preview;
+  const s = preview.stats;
+  $('folder-link-preview-area').classList.remove('hidden');
+  $('folder-link-stat-matched').textContent = s.matched;
+  $('folder-link-stat-unmatched').textContent = s.unmatched;
+  $('folder-link-stat-update').textContent = s.toUpdate;
+  $('folder-link-summary').textContent =
+    `សាខា ${preview.campus} • ${preview.round} • Sheet "${preview.sheetName}"៖ រកឃើញត្រូវគ្នា: ${s.matched} គម្រោង, មិនត្រូវគ្នា: ${s.unmatched}` +
+    ` (ជួរក្នុង Excel ${s.totalRows} • គម្រោងក្នុងជុំនេះ ${s.scopeProjects} • មានតំណភ្ជាប់ដូចគ្នារួចហើយ ${s.unchanged} • ជំនួសតំណភ្ជាប់ចាស់ ${s.replaced})`;
+
+  const listCodes = (rows) =>
+    rows.slice(0, 10).map((r) => r.code).join(', ') + (rows.length > 10 ? ` … (+${rows.length - 10})` : '');
+  const warnings = [
+    preview.unmatched.length ? `មិនត្រូវគ្នា៖ ${listCodes(preview.unmatched)}` : '',
+    preview.noLink.length ? `គ្មានតំណភ្ជាប់ http(s) (រំលង ${s.noLink})៖ ${listCodes(preview.noLink)}` : '',
+    preview.ambiguous.length ? `លេខកូដស្ទួន មិនអាចកំណត់បាន (រំលង ${s.ambiguous})៖ ${listCodes(preview.ambiguous)}` : '',
+  ].filter(Boolean);
+  const warnBox = $('folder-link-warning');
+  warnBox.classList.toggle('hidden', warnings.length === 0);
+  warnBox.innerHTML = warnings.map((w) => `<div>⚠️ ${escapeHtml(w)}</div>`).join('');
+  $('folder-link-confirm-btn').disabled = s.toUpdate === 0;
+}
+
+function bindFolderLinkImportEvents() {
+  $('folder-link-pick-btn').addEventListener('click', () => {
+    resetFolderLinkImport();
+    $('folder-link-file-input').click();
+  });
+
+  $('folder-link-file-input').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const preview = await previewFolderLinkImport(
+        buf,
+        $('folder-link-campus').value,
+        $('folder-link-round').value,
+        state.user
+      );
+      renderFolderLinkPreview(preview);
+    } catch (err) {
+      resetFolderLinkImport();
+      showToast(err.message, 'danger');
+    }
+  });
+
+  // A preview belongs to one campus + round
+  $('folder-link-campus').addEventListener('change', resetFolderLinkImport);
+  $('folder-link-round').addEventListener('change', resetFolderLinkImport);
+  $('folder-link-cancel-btn').addEventListener('click', resetFolderLinkImport);
+
+  $('folder-link-confirm-btn').addEventListener('click', async () => {
+    const preview = state.folderLinkPreview;
+    if (!preview) return;
+    if (!confirm(`រក្សាទុកតំណភ្ជាប់ Folder សម្រាប់ ${preview.stats.toUpdate} គម្រោង (${preview.campus} • ${preview.round})?`)) return;
+    $('folder-link-confirm-btn').disabled = true;
+    setCloudSyncStatus('saving');
+    try {
+      const res = await commitFolderLinkImport(preview, state.user);
+      resetFolderLinkImport();
+      await loadAllData(true);
+      if (res.failed.length) {
+        setCloudSyncStatus('error');
+        showToast(`រក្សាទុកបាន ${res.saved}, បរាជ័យ ${res.failed.length} (${res.failed[0].code}៖ ${res.failed[0].message})`, 'danger');
+      } else {
+        setCloudSyncStatus('saved');
+        showToast(`បានរក្សាទុកតំណភ្ជាប់ Folder ចំនួន ${res.saved} គម្រោង!`, 'success');
+      }
+    } catch (err) {
+      setCloudSyncStatus('error');
+      $('folder-link-confirm-btn').disabled = false;
+      showToast(err.message, 'danger');
+    }
+  });
 }
 
 // ==================== VIEW 5: COMMITTEE ASSIGNMENT (STEP 2) ====================
@@ -1462,6 +1550,7 @@ function renderScoringView() {
           <td>
             <div class="topic-km">${escapeHtml(p.topicKm || '-')}</div>
             <div class="topic-en">${escapeHtml(p.topicEn || '')}</div>
+            ${renderDriveLink(p)}
           </td>
           <td>${statusHtml}</td>
           <td><span class="badge ${progClass}">${prog.label}</span></td>
@@ -1714,7 +1803,7 @@ function openScoringModal(project) {
   $('score-proj-id').value = project.id;
 
   $('scoring-drive-bar').innerHTML = `<strong>របាយការណ៍ និងវីដេអូ:</strong> ${
-    renderDriveLink(project, 'បើក Drive ↗', 'btn btn-primary btn-sm') || '<span class="text-muted">មិនទាន់មានតំណភ្ជាប់</span>'
+    renderDriveLink(project, '📁 បើក Folder', 'btn btn-primary btn-sm') || '<span class="text-muted">មិនទាន់មានតំណភ្ជាប់</span>'
   }`;
   renderScoringEvaluationPanel();
 
@@ -2392,6 +2481,8 @@ function bindEvents() {
     }
   });
 
+  bindFolderLinkImportEvents();
+
   // ==================== STEP 2: COMMITTEE EVENTS ====================
   document.querySelectorAll('.subtab-btn[data-committee-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2979,6 +3070,10 @@ function loadMentorReportFormForSelection(skipDraftCheck = false) {
   clearTimeout(state.mentorReportDraftTimer);
   state.hasUnsavedChanges = false;
   renderDraftStatusBanner('mentor-report-draft-status', '');
+
+  const folderLink = project ? renderDriveLink(project, '📁 បើក Folder', 'btn btn-primary btn-sm') : '';
+  $('mr-folder-bar').classList.toggle('hidden', !folderLink);
+  $('mr-folder-bar').innerHTML = folderLink ? `<strong>របាយការណ៍ & វីដេអូ:</strong> ${folderLink}` : '';
 
   if (!project) {
     state.activeMentorReportDraftKey = null;
