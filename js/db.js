@@ -6,6 +6,7 @@
  *     users    -> ngs_users
  *     settings -> ngs_settings
  *     support  -> ngs_support
+ *     ngs_auth_links/{uid} maps a Firebase Auth account to an existing ngs_users profile
  * - Caches Firestore reads in memory + localStorage to stay well within Spark daily read limits.
  * - Supports one-click chunked writeBatch migration of localStorage data to Firestore (system_admin only).
  * - Uses a Secondary Firebase App instance to provision new Firebase Auth users without logging out system_admin.
@@ -28,6 +29,8 @@ export const FIRESTORE_COLLECTIONS = {
   support: 'ngs_support',
   mentorReports: 'ngs_mentor_reports',
 };
+
+const AUTH_LINKS_COLLECTION = 'ngs_auth_links';
 
 const STORAGE_KEYS = {
   users: 'ngs_hub_users_v2',
@@ -702,6 +705,27 @@ export const dbAdapter = {
     if (isUsingDemoMode()) return null;
     const ctx = await initFirebaseIfConfigured();
     return ctx ? { auth: ctx.auth, authMod: ctx.authMod } : null;
+  },
+
+  /** Cloud only: query profiles by email (the only users query rules allow before an account is linked). */
+  async findUsersByEmail(email) {
+    const ctx = await initFirebaseIfConfigured();
+    const snap = await ctx.fsMod.getDocs(
+      ctx.fsMod.query(
+        ctx.fsMod.collection(ctx.db, FIRESTORE_COLLECTIONS.users),
+        ctx.fsMod.where('email', '==', email)
+      )
+    );
+    return snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+  },
+
+  /** Cloud only: point ngs_auth_links/{uid} at an existing profile; skips the write when already correct. */
+  async ensureAuthLink(uid, userId, email) {
+    const ctx = await initFirebaseIfConfigured();
+    const ref = ctx.fsMod.doc(ctx.db, AUTH_LINKS_COLLECTION, uid);
+    const snap = await ctx.fsMod.getDoc(ref);
+    if (snap.exists() && snap.data().userId === userId && snap.data().email === email) return;
+    await ctx.fsMod.setDoc(ref, { userId, email, linkedAt: new Date().toISOString() });
   },
 
   async getCollection(name, forceRefresh = false) {

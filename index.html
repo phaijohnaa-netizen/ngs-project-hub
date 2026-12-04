@@ -46,6 +46,9 @@
           </div>
           <div id="login-error" class="form-error hidden"></div>
           <button type="submit" class="btn btn-primary btn-block login-submit-btn">ចូលប្រព័ន្ធ (Sign In)</button>
+          <button type="button" id="google-login-btn" class="btn btn-outline btn-block" style="margin-top:10px;">
+            <strong aria-hidden="true">G</strong> ចូលដោយ Google (Sign in with Google)
+          </button>
         </form>
 
         <div class="demo-accounts-box">
@@ -1152,6 +1155,7 @@
           <div class="form-group">
             <label for="usr-password">ពាក្យសម្ងាត់ (Password)</label>
             <input type="text" id="usr-password" class="input-control" placeholder="ទុកទំនេរដើម្បីរក្សាចាស់ ឬបញ្ចូលថ្មី" />
+            <small id="usr-password-cloud-note" class="text-muted hidden">គណនីដែលមានស្រាប់ប្រើ Google Sign-In (ឬកំណត់ពាក្យសម្ងាត់ឡើងវិញក្នុង Firebase Console)។</small>
           </div>
         </div>
         <div class="form-grid-3">
@@ -1359,7 +1363,7 @@
        Add new js/ modules to the list below. -->
   <script>
     (() => {
-      const APP_VERSION = '2026-12-04.2';
+      const APP_VERSION = '2026-12-04.3';
       const modules = [
         'app', 'auth', 'constants', 'db', 'evaluators', 'firebase-config',
         'importer', 'khmer-date', 'projects', 'reports', 'rubrics', 'scoring',

@@ -69,6 +69,7 @@ import {
   listUsers,
   login,
   loginOfflineDemo,
+  loginWithGoogle,
   logout,
   resetUserPassword,
   saveUser,
@@ -1088,7 +1089,7 @@ function renderUsersView() {
               canEdit
                 ? `<div class="action-btns">
                     <button class="btn btn-ghost btn-sm" data-action="edit-user" data-id="${u.id}" title="កែប្រែ">✏️</button>
-                    <button class="btn btn-ghost btn-sm" data-action="reset-pass" data-id="${u.id}" title="កំណត់ពាក្យសម្ងាត់ឡើងវិញ">🔑</button>
+                    ${isUsingDemoMode() ? `<button class="btn btn-ghost btn-sm" data-action="reset-pass" data-id="${u.id}" title="កំណត់ពាក្យសម្ងាត់ឡើងវិញ">🔑</button>` : ''}
                     ${canDeleteTarget ? `<button class="btn btn-ghost btn-sm text-danger" data-action="delete-user" data-id="${u.id}" title="លុប">🗑</button>` : ''}
                   </div>`
                 : '<span class="text-muted small">Read-Only</span>'
@@ -1108,6 +1109,11 @@ function openUserModal(user = null) {
   $('usr-name-en').value = user?.nameEn || '';
   $('usr-email').value = user?.email || '';
   $('usr-password').value = '';
+  // Cloud Mode: an existing account's password cannot be changed from here
+  const passwordLocked = Boolean(user) && !isUsingDemoMode();
+  $('usr-password').disabled = passwordLocked;
+  $('usr-password').classList.toggle('hidden', passwordLocked);
+  $('usr-password-cloud-note').classList.toggle('hidden', !passwordLocked);
   $('usr-gender').value = user?.gender || 'ប្រុស';
   $('usr-phone').value = user?.phone || '';
   $('usr-campus').value = user?.campus || 'BT';
@@ -1843,6 +1849,23 @@ function bindEvents() {
     } catch (err) {
       errBox.textContent = err.message;
       errBox.classList.remove('hidden');
+    }
+  });
+
+  $('google-login-btn').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const errBox = $('login-error');
+    errBox.classList.add('hidden');
+    btn.disabled = true;
+    try {
+      setOfflineModeForced(false);
+      const user = await loginWithGoogle();
+      await enterApp(user);
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.classList.remove('hidden');
+    } finally {
+      btn.disabled = false;
     }
   });
 
@@ -3270,6 +3293,8 @@ async function init() {
   bindMentorReportEvents();
   bindUserSettingsEvents();
   updateModeBadges();
+  // Load the Firebase SDK early so the Google popup opens directly from the click (popup blockers)
+  dbAdapter.getFirebaseAuth().catch(() => {});
 
   const existingSession = getCurrentUser();
   if (existingSession) {

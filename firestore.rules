@@ -7,14 +7,43 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function currentUserDoc() {
-      return get(/databases/$(database)/documents/ngs_users/$(request.auth.uid));
+    function userPath(userId) {
+      return /databases/$(database)/documents/ngs_users/$(userId);
+    }
+
+    function authLinkPath() {
+      return /databases/$(database)/documents/ngs_auth_links/$(request.auth.uid);
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function emailMatchesToken(userData) {
+      return userData.get('email', '').lower() == request.auth.token.email.lower();
+    }
+
+    // A link is honoured only while the target profile exists and still carries the same email,
+    // so deleting a profile or changing its email revokes the old Google account
+    function isValidLinkTarget(userId) {
+      return exists(userPath(userId)) && emailMatchesToken(get(userPath(userId)).data);
+    }
+
+    // The ngs_users doc id of the signed-in account: via ngs_auth_links/{uid}, else the uid itself
+    function profileId() {
+      return hasVerifiedEmail()
+          && exists(authLinkPath())
+          && isValidLinkTarget(get(authLinkPath()).data.userId)
+        ? get(authLinkPath()).data.userId
+        : request.auth.uid;
+    }
+
+    function hasProfile() {
+      return isSignedIn() && exists(userPath(profileId()));
     }
 
     function currentUserRole() {
-      return isSignedIn() && exists(/databases/$(database)/documents/ngs_users/$(request.auth.uid))
-        ? currentUserDoc().data.role
-        : '';
+      return hasProfile() ? get(userPath(profileId())).data.get('role', '') : '';
     }
 
     function isSystemOwnerEmail() {
@@ -37,16 +66,21 @@ service cloud.firestore {
       return isSystemAdmin() || isProjectLead() || isViceAdmin();
     }
 
+    // Registered = owns a profile in this system; any other signed-in account gets no data
+    function isRegistered() {
+      return isSystemOwnerEmail() || hasProfile();
+    }
+
     function isRegistrationOpen() {
       let regPath = /databases/$(database)/documents/ngs_settings/registration;
       return !exists(regPath) || get(regPath).data.isOpen == true;
     }
 
     // A signed-in user changing ONLY the photo fields on their own profile
-    // (matched by uid, or by auth email for profiles whose doc id is not the uid)
+    // (matched by profile id, or by verified auth email)
     function isOwnPhotoUpdate(userId) {
       return isSignedIn()
-        && (userId == request.auth.uid || resource.data.email == request.auth.token.email)
+        && (userId == profileId() || (hasVerifiedEmail() && emailMatchesToken(resource.data)))
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['photoURL', 'photoUpdatedAt'])
         && request.resource.data.photoURL is string
         && request.resource.data.photoURL.size() <= 204800;
@@ -54,8 +88,10 @@ service cloud.firestore {
 
     // ==================== USERS COLLECTION (ngs_users) ====================
     match /ngs_users/{userId} {
-      // Authenticated users can read profiles (needed for mentor/evaluator lookup & dropdowns)
-      allow read: if isSignedIn();
+      // Registered users can read profiles (needed for mentor/evaluator lookup & dropdowns).
+      // A not-yet-linked account can only read the profile(s) carrying its own verified email.
+      allow read: if isRegistered()
+                  || (hasVerifiedEmail() && resource.data.email == request.auth.token.email.lower());
 
       // Only system_admin can create, update roles, or delete user profiles;
       // every user may additionally set their own profile photo
@@ -64,26 +100,42 @@ service cloud.firestore {
       allow update: if isSystemAdmin() || isOwnPhotoUpdate(userId);
       allow delete: if isSystemAdmin()
                     && resource.data.role != 'system_admin'
-                    && userId != request.auth.uid;
+                    && userId != request.auth.uid
+                    && userId != profileId();
+    }
+
+    // ==================== AUTH LINKS COLLECTION (ngs_auth_links) ====================
+    // Doc id: Firebase Auth uid; points at an existing ngs_users profile with the same verified email
+    match /ngs_auth_links/{uid} {
+      allow read: if isSignedIn() && (uid == request.auth.uid || isSystemAdmin());
+
+      allow create, update: if hasVerifiedEmail()
+                            && uid == request.auth.uid
+                            && request.resource.data.keys().hasOnly(['userId', 'email', 'linkedAt'])
+                            && request.resource.data.userId is string
+                            && request.resource.data.email == request.auth.token.email.lower()
+                            && isValidLinkTarget(request.resource.data.userId);
+
+      allow delete: if isSystemAdmin();
     }
 
     // ==================== PROJECTS COLLECTION (ngs_projects) ====================
     match /ngs_projects/{projectId} {
-      // Signed-in users can read projects (mentors filter client-side + duplicate check needs campus list)
-      allow read: if isSignedIn();
+      // Registered users can read projects (mentors filter client-side + duplicate check needs campus list)
+      allow read: if isRegistered();
 
       // System Admin, Project Lead, Vice-Admin can create/edit projects;
       // Mentors can create/edit ONLY their own mentored projects while registration is open
       allow create: if isCommitteeManager()
-                    || (isSignedIn() && isRegistrationOpen() && request.resource.data.mentorId == request.auth.uid);
+                    || (isRegistered() && isRegistrationOpen() && request.resource.data.mentorId == profileId());
 
       allow update: if isCommitteeManager()
-                    || (isSignedIn() && isRegistrationOpen() && resource.data.mentorId == request.auth.uid)
+                    || (isRegistered() && isRegistrationOpen() && resource.data.mentorId == profileId())
                     || (
                       // Assigned Evaluator 1 or Evaluator 2 can submit scores/comments (never on own mentored project)
-                      isSignedIn()
-                      && resource.data.mentorId != request.auth.uid
-                      && (resource.data.evaluator1Id == request.auth.uid || resource.data.evaluator2Id == request.auth.uid)
+                      isRegistered()
+                      && resource.data.mentorId != profileId()
+                      && (resource.data.evaluator1Id == profileId() || resource.data.evaluator2Id == profileId())
                     );
 
       // Destructive deletes: system_admin, or project_lead/vice_admin for individual records,
@@ -91,34 +143,34 @@ service cloud.firestore {
       allow delete: if isSystemAdmin()
                     || isProjectLead()
                     || isViceAdmin()
-                    || (isSignedIn() && isRegistrationOpen() && resource.data.mentorId == request.auth.uid);
+                    || (isRegistered() && isRegistrationOpen() && resource.data.mentorId == profileId());
     }
 
     // ==================== SETTINGS COLLECTION (ngs_settings) ====================
     match /ngs_settings/{settingId} {
-      allow read: if isSignedIn();
+      allow read: if isRegistered();
       // Registration lock can be toggled by system_admin or project_lead; system settings only by system_admin
       allow write: if isSystemAdmin()
                    || (settingId == 'registration' && isProjectLead());
     }
 
     // ==================== MENTOR REPORTS COLLECTION (ngs_mentor_reports) ====================
-    // Doc id: mr_{projectId}_{YYYY-MM}; owner field: mentorId (the project's mentor uid)
+    // Doc id: mr_{projectId}_{YYYY-MM}; owner field: mentorId (the project's mentor profile id)
     match /ngs_mentor_reports/{reportId} {
       // app.js loads the whole collection via getDocs() (no where-clause), so a per-owner read rule
-      // would reject the query. Reads are therefore open to signed-in users (same as ngs_projects);
+      // would reject the query. Reads are therefore open to registered users (same as ngs_projects);
       // the client filters to the mentor's own projects.
-      allow read: if isSignedIn();
+      allow read: if isRegistered();
 
       // Mentor can create a report only for themselves; committee managers can create for any mentor
       allow create: if isCommitteeManager()
-                    || (isSignedIn() && request.resource.data.mentorId == request.auth.uid);
+                    || (isRegistered() && request.resource.data.mentorId == profileId());
 
       // Mentor can update only their own report and cannot reassign ownership
       allow update: if isCommitteeManager()
-                    || (isSignedIn()
-                        && resource.data.mentorId == request.auth.uid
-                        && request.resource.data.mentorId == request.auth.uid);
+                    || (isRegistered()
+                        && resource.data.mentorId == profileId()
+                        && request.resource.data.mentorId == profileId());
 
       // App never deletes reports; restrict to committee managers
       allow delete: if isCommitteeManager();
@@ -126,7 +178,7 @@ service cloud.firestore {
 
     // ==================== SUPPORT COMMITTEE COLLECTION (ngs_support) ====================
     match /ngs_support/{supportId} {
-      allow read: if isSignedIn();
+      allow read: if isRegistered();
       allow write: if isCommitteeManager();
     }
   }

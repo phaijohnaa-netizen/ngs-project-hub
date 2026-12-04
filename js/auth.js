@@ -80,6 +80,57 @@ export function setCurrentUser(user) {
   localStorage.setItem(SESSION_KEY, serialized);
 }
 
+const PROFILE_NOT_FOUND_MESSAGE = 'រកមិនឃើញគណនីនេះក្នុងប្រព័ន្ធ (ngs_users) ទេ។ សូមទាក់ទងអ្នកគ្រប់គ្រងប្រព័ន្ធ។';
+const EMAIL_NOT_REGISTERED_MESSAGE = (email) =>
+  `អ៊ីមែល ${email} មិនទាន់បានចុះឈ្មោះក្នុងប្រព័ន្ធទេ។ សូមទាក់ទងអ្នកគ្រប់គ្រងប្រព័ន្ធ។`;
+
+const GOOGLE_ERROR_MESSAGES = {
+  'auth/popup-closed-by-user': 'អ្នកបានបិទផ្ទាំងចូលប្រើ Google មុនពេលបញ្ចប់។',
+  'auth/cancelled-popup-request': 'អ្នកបានបិទផ្ទាំងចូលប្រើ Google មុនពេលបញ្ចប់។',
+  'auth/popup-blocked': 'Browser បានទប់ស្កាត់ផ្ទាំង Popup។ សូមអនុញ្ញាត Popup រួចព្យាយាមម្តងទៀត។',
+  'auth/unauthorized-domain': 'ដែនគេហទំព័រនេះមិនទាន់ត្រូវបានអនុញ្ញាតក្នុង Firebase Authentication ទេ។',
+  'auth/operation-not-allowed': 'ការចូលប្រើដោយ Google មិនទាន់ត្រូវបានបើកក្នុង Firebase Console ទេ។',
+  'auth/account-exists-with-different-credential': 'អ៊ីមែលនេះមានគណនីពាក្យសម្ងាត់រួចហើយ។ សូមចូលដោយអ៊ីមែល/ពាក្យសម្ងាត់។',
+  'auth/network-request-failed': 'មិនអាចភ្ជាប់អ៊ីនធឺណិតបានទេ។ សូមពិនិត្យការតភ្ជាប់ រួចព្យាយាមម្តងទៀត។',
+  'auth/user-disabled': 'គណនីនេះត្រូវបានផ្អាក។ សូមទាក់ទងអ្នកគ្រប់គ្រងប្រព័ន្ធ។',
+  'permission-denied': 'គ្មានសិទ្ធិភ្ជាប់គណនី Google ទេ។ សូមទាក់ទងអ្នកគ្រប់គ្រងប្រព័ន្ធ (Firestore Rules)។',
+};
+
+/** Auto-provision System Owner (ផៃ ចន) profile in ngs_users on first live Firebase Auth login */
+async function provisionSystemOwnerProfile(firebaseUid) {
+  const ownerTemplate = DEFAULT_DEMO_USERS[0];
+  return dbAdapter.saveDoc('users', {
+    ...ownerTemplate,
+    id: firebaseUid || ownerTemplate.id,
+    email: SYSTEM_OWNER_EMAIL,
+    role: 'system_admin',
+    projectTitle: 'អនុប្រធានគម្រោង',
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+/**
+ * Match a Firebase account with a VERIFIED email to an existing ngs_users profile and record
+ * ngs_auth_links/{uid}. Profiles are never created, renamed or re-keyed here (System Owner excepted).
+ * Returns null when no profile has this email.
+ */
+async function findAndLinkProfile(authUser) {
+  const email = normalizeText(authUser.email).toLowerCase();
+  const matches = await dbAdapter.findUsersByEmail(email);
+  let profile = matches.find((u) => u.id === authUser.uid) || matches[0];
+
+  if (matches.length > 1 && profile.id !== authUser.uid) {
+    throw new Error(`មានគណនីច្រើនប្រើអ៊ីមែល ${email}។ សូមទាក់ទងអ្នកគ្រប់គ្រងប្រព័ន្ធ។`);
+  }
+  if (!profile && email === SYSTEM_OWNER_EMAIL) {
+    profile = await provisionSystemOwnerProfile(authUser.uid);
+  }
+  if (!profile) return null;
+
+  await dbAdapter.ensureAuthLink(authUser.uid, profile.id, email);
+  return profile;
+}
+
 /**
  * Authenticate via Firebase Auth (`signInWithEmailAndPassword`) in Cloud Mode,
  * or local demo accounts in Local Offline Mode.
@@ -92,41 +143,81 @@ export async function login(email, password) {
     throw new Error('សូមបញ្ចូលអ៊ីមែល និងពាក្យសម្ងាត់។');
   }
 
-  let firebaseUid = null;
+  let fbAuth = null;
+  let authUser = null;
   if (!isUsingDemoMode()) {
-    const fbAuth = await dbAdapter.getFirebaseAuth();
+    fbAuth = await dbAdapter.getFirebaseAuth();
     if (fbAuth) {
       const cred = await fbAuth.authMod.signInWithEmailAndPassword(fbAuth.auth, cleanEmail, cleanPass);
-      firebaseUid = cred.user?.uid || null;
+      authUser = cred.user || null;
     }
   }
 
-  const users = await dbAdapter.getCollection('users', !isUsingDemoMode());
-  let found = users.find((u) => normalizeText(u.email).toLowerCase() === cleanEmail);
+  try {
+    if (authUser?.emailVerified) {
+      // Best effort: a password login whose profile id is the uid works without a link
+      await findAndLinkProfile(authUser).catch((err) => console.warn('Auth link skipped:', err));
+    }
 
-  // Auto-provision System Owner (ផៃ ចន) profile in ngs_users on first live Firebase Auth login
-  if (!found && !isUsingDemoMode() && cleanEmail === SYSTEM_OWNER_EMAIL) {
-    const ownerTemplate = DEFAULT_DEMO_USERS[0];
-    found = await dbAdapter.saveDoc('users', {
-      ...ownerTemplate,
-      id: firebaseUid || ownerTemplate.id,
-      email: SYSTEM_OWNER_EMAIL,
-      role: 'system_admin',
-      projectTitle: 'អនុប្រធានគម្រោង',
-      updatedAt: new Date().toISOString(),
-    });
+    const users = await dbAdapter.getCollection('users', !isUsingDemoMode());
+    let found = users.find((u) => normalizeText(u.email).toLowerCase() === cleanEmail);
+
+    if (!found && !isUsingDemoMode() && cleanEmail === SYSTEM_OWNER_EMAIL) {
+      found = await provisionSystemOwnerProfile(authUser?.uid);
+    }
+
+    if (!found) throw new Error(PROFILE_NOT_FOUND_MESSAGE);
+
+    if (isUsingDemoMode() && found.passcode && found.passcode !== cleanPass) {
+      throw new Error('ពាក្យសម្ងាត់មិនត្រឹមត្រូវទេ។');
+    }
+
+    setCurrentUser(found);
+    return getCurrentUser();
+  } catch (err) {
+    if (authUser) await fbAuth.authMod.signOut(fbAuth.auth);
+    if (err.code === 'permission-denied') {
+      throw new Error('គណនីពាក្យសម្ងាត់នេះមិនទាន់ភ្ជាប់ជាមួយប្រវត្តិរូបក្នុងប្រព័ន្ធទេ។ សូមចូលដោយប៊ូតុង "Sign in with Google"។');
+    }
+    throw err;
   }
+}
 
-  if (!found) {
-    throw new Error('រកមិនឃើញគណនីនេះក្នុងប្រព័ន្ធ (ngs_users) ទេ។ សូមទាក់ទងអ្នកគ្រប់គ្រងប្រព័ន្ធ។');
+/**
+ * Google Sign-In (Cloud Mode only): the verified Google email must match an existing ngs_users profile.
+ * The app keeps using that profile's id, so projects and committee assignments stay linked.
+ */
+export async function loginWithGoogle() {
+  const fbAuth = await dbAdapter.getFirebaseAuth();
+  if (!fbAuth) throw new Error('ការចូលប្រើដោយ Google ត្រូវការការភ្ជាប់ Firebase Cloud។');
+
+  let authUser = null;
+  try {
+    const provider = new fbAuth.authMod.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    authUser = (await fbAuth.authMod.signInWithPopup(fbAuth.auth, provider)).user;
+
+    if (!authUser.email || !authUser.emailVerified) {
+      throw new Error('អ៊ីមែល Google នេះមិនទាន់បានផ្ទៀងផ្ទាត់ទេ។');
+    }
+
+    const profile = await findAndLinkProfile(authUser);
+    if (!profile) {
+      throw new Error(EMAIL_NOT_REGISTERED_MESSAGE(normalizeText(authUser.email).toLowerCase()));
+    }
+
+    clearMemoryCache();
+    await dbAdapter.getCollection('users', true);
+    setCurrentUser(profile);
+    return getCurrentUser();
+  } catch (err) {
+    if (authUser) {
+      await fbAuth.authMod.signOut(fbAuth.auth);
+      setCurrentUser(null);
+    }
+    if (!err.code) throw err;
+    throw new Error(GOOGLE_ERROR_MESSAGES[err.code] || `មិនអាចចូលប្រើដោយ Google បានទេ (${err.code})។`);
   }
-
-  if (isUsingDemoMode() && found.passcode && found.passcode !== cleanPass) {
-    throw new Error('ពាក្យសម្ងាត់មិនត្រឹមត្រូវទេ។');
-  }
-
-  setCurrentUser(found);
-  return getCurrentUser();
 }
 
 /**
