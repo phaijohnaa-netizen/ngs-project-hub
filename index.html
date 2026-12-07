@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Battambang:wght@400;700&family=Moul&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=2026-12-04.1" />
+  <link rel="stylesheet" href="css/styles.css?v=2026-12-07.1" />
   <link rel="stylesheet" href="css/print.css?v=2026-12-04.1" />
   <!-- SheetJS (xlsx) CDN for Official Excel Import & Sample Template -->
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
@@ -85,7 +85,7 @@
     <header class="topbar">
       <div class="topbar-left">
         <button id="open-sidebar-btn" class="icon-btn sidebar-toggle-btn" title="បើក / បិទម៉ឺនុយ (Toggle Sidebar)" aria-label="Toggle Sidebar" aria-expanded="true">☰</button>
-        <div class="topbar-brand">
+        <div class="topbar-brand" id="topbar-brand" role="button" tabindex="0" title="ទៅទំព័រដើម (Dashboard)">
           <img src="NGS_Logo.jpeg" alt="NGS Logo" class="brand-logo-img" />
           <div class="topbar-brand-text">
             <div class="muol-heading topbar-title">NGS Project Hub</div>
@@ -121,8 +121,13 @@
       </div>
 
       <nav class="sidebar-nav">
+        <button class="nav-item active" data-view="dashboard" id="nav-dashboard">
+          <span class="nav-icon">🏠</span>
+          <span>ទំព័រដើម (Dashboard)</span>
+        </button>
+
         <div class="nav-section-label">ម៉ឺនុយចម្បង (Step 1)</div>
-        <button class="nav-item active" data-view="projects">
+        <button class="nav-item" data-view="projects">
           <span class="nav-icon">📋</span>
           <span>បញ្ជីគម្រោង (Projects)</span>
         </button>
@@ -192,11 +197,72 @@
       <!-- Main Content Views -->
       <main class="main-content">
         <div class="page-header-bar">
-          <h2 id="page-title" class="muol-heading page-title">បញ្ជីគម្រោង (Projects)</h2>
+          <h2 id="page-title" class="muol-heading page-title">🏠 ទំព័រដើម (Dashboard)</h2>
         </div>
 
+        <!-- ========== VIEW 0: HOME DASHBOARD ========== -->
+        <section id="view-dashboard" class="view-section">
+          <div class="dash-banner">
+            <div class="dash-banner-main">
+              <div class="dash-greeting">សូមស្វាគមន៍ <span id="dash-user-name" class="muol-heading">-</span></div>
+              <span id="dash-user-role" class="badge badge-gold dash-role-badge">-</span>
+            </div>
+            <div class="dash-banner-filters">
+              <select id="dash-campus" class="input-control" aria-label="សាខា"></select>
+              <select id="dash-round" class="input-control" aria-label="ជុំ">
+                <option value="">ជុំទាំងអស់</option>
+                <option value="ជុំទី១">ជុំទី១</option>
+                <option value="ជុំទី២">ជុំទី២</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="stats-grid" id="dash-kpis">
+            <div class="stat-card stat-card-indigo">
+              <div class="stat-label">គម្រោងសរុប</div>
+              <div class="stat-value stat-indigo" id="dash-kpi-projects">0</div>
+            </div>
+            <div class="stat-card stat-card-blue">
+              <div class="stat-label">សិស្សចូលរួមសរុប</div>
+              <div class="stat-value stat-blue" id="dash-kpi-students">0</div>
+            </div>
+            <div class="stat-card stat-card-orange">
+              <div class="stat-label">វឌ្ឍនភាពវាយតម្លៃ</div>
+              <div class="stat-value stat-orange" id="dash-kpi-eval">0 / 0 (0%)</div>
+            </div>
+            <div class="stat-card stat-card-green">
+              <div class="stat-label">ព័ត៌មានពេញលេញ / មិនទាន់ពេញលេញ</div>
+              <div class="dash-complete-split">
+                <button type="button" class="dash-complete-btn dash-complete-ok" data-dash-complete="complete" title="មើលគម្រោងពេញលេញ">
+                  <span id="dash-kpi-complete">0</span><small>ពេញលេញ</small>
+                </button>
+                <span class="dash-complete-sep">/</span>
+                <button type="button" class="dash-complete-btn dash-complete-bad" data-dash-complete="incomplete" title="មើលគម្រោងមិនទាន់ពេញលេញ">
+                  <span id="dash-kpi-incomplete">0</span><small>មិនទាន់ពេញលេញ</small>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card dash-card">
+            <h3 class="dash-card-title muol-heading">⚡ សកម្មភាពរហ័ស (Quick Actions)</h3>
+            <div id="dash-quick-actions" class="dash-quick-grid"></div>
+          </div>
+
+          <div class="dash-two-col">
+            <div class="card dash-card">
+              <h3 class="dash-card-title muol-heading">ស្ថិតិតាមម៉ូឌុលទាំង ១១</h3>
+              <div id="dash-modules" class="dash-module-list"></div>
+            </div>
+            <div class="card dash-card">
+              <h3 class="dash-card-title muol-heading">ស្ថានភាពការងារសំខាន់ៗ</h3>
+              <div id="dash-readiness" class="dash-ready-list"></div>
+            </div>
+          </div>
+        </section>
+
         <!-- ========== VIEW 1: PROJECTS ========== -->
-        <section id="view-projects" class="view-section">
+        <section id="view-projects" class="view-section hidden">
           <!-- KPI Stats -->
           <div class="stats-grid">
             <div class="stat-card stat-card-indigo">
@@ -1420,7 +1486,7 @@
        Add new js/ modules to the list below. -->
   <script>
     (() => {
-      const APP_VERSION = '2026-12-04.5';
+      const APP_VERSION = '2026-12-07.1';
       const modules = [
         'app', 'auth', 'constants', 'db', 'evaluators', 'firebase-config',
         'importer', 'khmer-date', 'projects', 'reports', 'rubrics', 'scoring',

@@ -2003,3 +2003,81 @@ button.topbar-user-badge:focus-visible { outline: 2px solid var(--gold-accent); 
 @media (max-width: 900px) {
   .user-settings-icon { display: none; }
 }
+
+/* ==================== HOME DASHBOARD ==================== */
+/* Readable gold badge on light surfaces (the top navbar keeps the original light-on-blue style). */
+.main-content .badge-gold,
+.dash-role-badge {
+  background: #fef3c7;
+  color: #7a4b00;
+  border: 1px solid #d4a017;
+}
+
+.topbar-brand { cursor: pointer; border-radius: 8px; }
+.topbar-brand:focus-visible { outline: 2px solid var(--gold-accent); outline-offset: 3px; }
+
+.dash-banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;
+  background: linear-gradient(135deg, var(--navy-deep), var(--royal-blue));
+  border-bottom: 4px solid var(--gold-accent);
+  border-radius: 14px; padding: 18px 22px; margin-bottom: 18px; color: #fff;
+}
+.dash-banner-main { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.dash-greeting { font-size: 17px; font-weight: 700; }
+.dash-greeting .muol-heading { color: #fde68a; }
+.dash-banner-filters { display: flex; flex-wrap: wrap; gap: 10px; }
+.dash-banner-filters .input-control { min-width: 170px; }
+
+.dash-complete-split { display: flex; align-items: center; gap: 10px; }
+.dash-complete-sep { color: var(--text-muted); font-size: 22px; }
+.dash-complete-btn {
+  display: flex; flex-direction: column; align-items: flex-start; background: none; border: 0;
+  padding: 2px 4px; border-radius: 8px; cursor: pointer; font-family: inherit;
+}
+.dash-complete-btn:hover { background: var(--bg-hover); }
+.dash-complete-btn span { font-size: 26px; font-weight: 800; line-height: 1.2; }
+.dash-complete-btn small { font-size: 12px; font-weight: 700; color: var(--text-muted); }
+.dash-complete-ok span { color: var(--success); }
+.dash-complete-bad span { color: var(--warning); }
+
+.dash-card { padding: 18px 20px; }
+.dash-card-title { font-size: 15px; color: var(--royal-blue); margin: 0 0 14px; }
+
+.dash-quick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.dash-quick-card {
+  display: flex; align-items: center; gap: 12px; text-align: left; font-family: inherit;
+  background: var(--bg-subtle); border: 1px solid var(--border); border-left: 4px solid var(--gold-accent);
+  border-radius: 12px; padding: 12px 14px; cursor: pointer; transition: transform .15s, box-shadow .15s;
+}
+.dash-quick-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); background: #fff; }
+.dash-quick-icon { font-size: 24px; }
+.dash-quick-text { display: flex; flex-direction: column; min-width: 0; }
+.dash-quick-text strong { color: var(--royal-blue); font-size: 14px; }
+.dash-quick-text small { color: var(--text-muted); font-size: 12px; }
+
+.dash-two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
+
+.dash-module-list { display: flex; flex-direction: column; gap: 6px; }
+.dash-module-row {
+  display: grid; grid-template-columns: minmax(120px, 170px) 1fr 44px; align-items: center; gap: 10px;
+  background: none; border: 0; border-radius: 8px; padding: 5px 6px; cursor: pointer; font-family: inherit;
+}
+.dash-module-row:hover { background: var(--bg-hover); }
+.dash-module-name { justify-self: start; }
+.dash-module-count { text-align: right; color: var(--text-main); }
+
+.dash-bar { display: block; height: 10px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
+.dash-bar > span { display: block; height: 100%; background: linear-gradient(90deg, var(--royal-blue), var(--gold-accent)); border-radius: 999px; }
+.dash-bar-thin { height: 8px; }
+
+.dash-ready-list { display: flex; flex-direction: column; gap: 18px; }
+.dash-progress-head { display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; margin-bottom: 6px; }
+.dash-progress-head strong { white-space: nowrap; color: var(--royal-blue); }
+
+@media (max-width: 900px) {
+  .dash-two-col { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .dash-banner-filters, .dash-banner-filters .input-control { width: 100%; }
+  .dash-module-row { grid-template-columns: minmax(100px, 140px) 1fr 36px; }
+}

@@ -145,7 +145,9 @@ const state = {
   supportAssignments: [],
   mentorReports: [],
   settings: null,
-  activeView: 'projects',
+  activeView: 'dashboard',
+  dashCampus: '',
+  dashRound: '',
   committeeTab: 'evaluators',
   activeReportTemplate: 'report1',
   reportSettings: loadReportSettings(),
@@ -167,6 +169,7 @@ const state = {
 };
 
 const VIEW_TITLES = {
+  dashboard: '🏠 ទំព័រដើម (Dashboard)',
   projects: 'បញ្ជីគម្រោង (Projects)',
   users: 'គ្រប់គ្រងគណនីគ្រូដឹកនាំ (Users)',
   settings: 'ការកំណត់បើក / បិទការចុះឈ្មោះ (Lock System)',
@@ -410,8 +413,10 @@ async function enterApp(user) {
   syncBackupRestoreVisibility(user);
   syncDeduplicateUsersButtonVisibility(user);
   updateModeBadges();
+  state.dashCampus = '';
+  state.dashRound = '';
   await loadAllData(false);
-  switchView('projects');
+  switchView('dashboard');
 }
 
 function exitApp() {
@@ -457,6 +462,7 @@ async function loadAllData(forceRefresh = false) {
     }
 
     renderLockBanner();
+    renderDashboardView();
     renderProjectsView();
     if (canViewUsers(state.user)) renderUsersView();
     if (canViewSettings(state.user)) renderSettingsView();
@@ -543,6 +549,7 @@ function switchView(viewName) {
   });
 
   $('page-title').textContent = VIEW_TITLES[viewName] || 'NGS Project Hub';
+  if (viewName === 'dashboard') renderDashboardView();
   if (viewName === 'users') {
     renderUsersView();
     syncDeduplicateUsersButtonVisibility(state.user);
@@ -598,6 +605,136 @@ function renderLockBanner() {
     state.selectedProjectIds.clear();
     $('projects-bulk-bar')?.classList.add('hidden');
   }
+}
+
+// ==================== VIEW 0: HOME DASHBOARD ====================
+function getDashboardProjects() {
+  return state.projects.filter((p) => {
+    if (state.dashCampus && p.campus !== state.dashCampus) return false;
+    if (state.dashRound && (p.round || 'ជុំទី១') !== state.dashRound) return false;
+    return true;
+  });
+}
+
+/** Jump to Projects with only the given filters applied (all other filters cleared). */
+function openProjectsFiltered({ module = '', completeness = '' } = {}) {
+  $('filter-search').value = '';
+  $('filter-round').value = state.dashRound;
+  $('filter-campus').value = state.dashCampus;
+  $('filter-subject').value = '';
+  $('filter-type').value = '';
+  $('filter-module').value = module;
+  $('filter-completeness').value = completeness;
+  switchView('projects');
+  renderProjectsView();
+}
+
+function renderDashProgress(label, done, total, hint = '') {
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+  return `<div class="dash-progress">
+    <div class="dash-progress-head">
+      <span>${escapeHtml(label)}</span>
+      <strong>${toKhmerDigits(done)} / ${toKhmerDigits(total)} (${toKhmerDigits(pct)}%)</strong>
+    </div>
+    <div class="dash-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>
+    ${hint ? `<div class="small text-muted">${escapeHtml(hint)}</div>` : ''}
+  </div>`;
+}
+
+function renderDashboardView() {
+  if (!state.user || !$('view-dashboard')) return;
+  const user = state.user;
+  $('dash-user-name').textContent = user.nameKm || user.nameEn || '-';
+  $('dash-user-role').textContent = formatUserRoleTitleBadge(user);
+
+  const campusSel = $('dash-campus');
+  if (campusSel && !campusSel.options.length) {
+    campusSel.innerHTML = `<option value="">សាខាទាំងអស់ (Campus)</option>${CAMPUSES.map((c) => `<option value="${c.code}">${escapeHtml(c.nameKm)}</option>`).join('')}`;
+  }
+  campusSel.value = state.dashCampus;
+  $('dash-round').value = state.dashRound;
+
+  const list = getDashboardProjects();
+  const total = list.length;
+  const students = list.reduce((sum, p) => sum + (p.students?.length || 0), 0);
+  const complete = list.filter((p) => p.isComplete).length;
+  const scored = list.filter((p) => getScoringProgress(p).isComplete).length;
+  const evalPct = total > 0 ? Math.round((scored / total) * 100) : 0;
+
+  $('dash-kpi-projects').textContent = toKhmerDigits(total);
+  $('dash-kpi-students').textContent = toKhmerDigits(students);
+  $('dash-kpi-eval').textContent = `${toKhmerDigits(scored)} / ${toKhmerDigits(total)} (${toKhmerDigits(evalPct)}%)`;
+  $('dash-kpi-complete').textContent = toKhmerDigits(complete);
+  $('dash-kpi-incomplete').textContent = toKhmerDigits(total - complete);
+
+  // Quick actions (role-aware)
+  const isManager = canManageProjects(user);
+  const actions = [];
+  if (isManager) {
+    actions.push({ view: 'projects', icon: '📋', label: 'បញ្ជីគម្រោង', desc: 'មើល និងគ្រប់គ្រងគម្រោងទាំងអស់' });
+    if (canManageCommittee(user)) actions.push({ view: 'committee', icon: '⚖️', label: 'ចាត់តាំងគណៈកម្មការ', desc: 'គណៈកម្មការវាយតម្លៃ និងគាំទ្រ' });
+    actions.push({ view: 'scoring', icon: '📝', label: 'វាយតម្លៃគម្រោង', desc: 'ដាក់ពិន្ទុ និងមើលចំណាត់ថ្នាក់' });
+    if (canManageCommittee(user)) actions.push({ view: 'reports', icon: '🖨️', label: 'បោះពុម្ពរបាយការណ៍ PDF & Excel', desc: 'របាយការណ៍ផ្លូវការ ១–៩' });
+    if (canImportExcel(user)) actions.push({ view: 'importer', icon: '📥', label: 'នាំចូល Excel (Import)', desc: 'នាំចូលគម្រោង និងតំណ Folder' });
+  } else {
+    actions.push({ view: 'projects', icon: '📋', label: 'គម្រោងរបស់ខ្ញុំ', desc: 'គម្រោងដែលខ្ញុំជាគ្រូដឹកនាំ' });
+    actions.push({ view: 'scoring', icon: '📝', label: 'វាយតម្លៃគម្រោង', desc: 'គម្រោងដែលបានចាត់តាំងឱ្យខ្ញុំវាយតម្លៃ' });
+    actions.push({ view: 'mentor-report', icon: '📄', label: 'របាយការណ៍គ្រូដឹកនាំ', desc: 'របាយការណ៍ប្រចាំខែ' });
+  }
+  $('dash-quick-actions').innerHTML = actions
+    .map((a) => `<button type="button" class="dash-quick-card" data-dash-go="${a.view}">
+      <span class="dash-quick-icon">${a.icon}</span>
+      <span class="dash-quick-text"><strong>${escapeHtml(a.label)}</strong><small>${escapeHtml(a.desc)}</small></span>
+    </button>`)
+    .join('');
+
+  // Module breakdown
+  const byModule = computeProjectModuleRoundSummary(list).byModule;
+  const keys = byModule[''] ? [...PROJECT_MODULE_KEYS, ''] : PROJECT_MODULE_KEYS;
+  const maxCount = Math.max(1, ...keys.map((k) => byModule[k] || 0));
+  $('dash-modules').innerHTML = keys
+    .map((k) => {
+      const n = byModule[k] || 0;
+      return `<button type="button" class="dash-module-row" data-dash-module="${escapeHtml(k)}" title="មើលគម្រោងក្នុងម៉ូឌុលនេះ">
+        <span class="badge ${getProjectModuleMeta(k).badgeClass} dash-module-name">${escapeHtml(k || 'មិនទាន់កំណត់')}</span>
+        <span class="dash-bar dash-bar-thin"><span style="width:${Math.round((n / maxCount) * 100)}%"></span></span>
+        <strong class="dash-module-count">${toKhmerDigits(n)}</strong>
+      </button>`;
+    })
+    .join('');
+
+  // System readiness
+  const withLink = list.filter((p) => /^https?/i.test(String(p.reportLink || '').trim())).length;
+  const committeeReady = list.filter((p) => p.evaluator1Id && p.evaluator2Id).length;
+  const eligible = list.filter((p) => isEligibleForEvaluation(p.evalStatus));
+  const eligibleScored = eligible.filter((p) => getScoringProgress(p).isComplete).length;
+  $('dash-readiness').innerHTML =
+    renderDashProgress('គម្រោងមានតំណភ្ជាប់ Google Drive', withLink, total) +
+    renderDashProgress('គម្រោងបានចាត់តាំងគណៈកម្មការវាយតម្លៃគ្រប់ ២ នាក់', committeeReady, total) +
+    renderDashProgress('គម្រោងបានដាក់ពិន្ទុរួចរាល់', eligibleScored, eligible.length, 'រាប់តែគម្រោងដែលអាចវាយតម្លៃបាន');
+}
+
+function bindDashboardEvents() {
+  $('dash-campus').addEventListener('change', (e) => { state.dashCampus = e.target.value; renderDashboardView(); });
+  $('dash-round').addEventListener('change', (e) => { state.dashRound = e.target.value; renderDashboardView(); });
+  $('view-dashboard').addEventListener('click', (e) => {
+    const go = e.target.closest('[data-dash-go]');
+    if (go) {
+      if (go.dataset.dashGo === 'projects') openProjectsFiltered();
+      else switchView(go.dataset.dashGo);
+      return;
+    }
+    const mod = e.target.closest('[data-dash-module]');
+    if (mod) return openProjectsFiltered({ module: mod.dataset.dashModule });
+    const comp = e.target.closest('[data-dash-complete]');
+    if (comp) openProjectsFiltered({ completeness: comp.dataset.dashComplete });
+  });
+  const brand = $('topbar-brand');
+  const goHome = () => { if (state.user) switchView('dashboard'); };
+  brand.addEventListener('click', goHome);
+  brand.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goHome(); }
+  });
 }
 
 // ==================== VIEW 1: PROJECTS ====================
@@ -1989,6 +2126,8 @@ function bindEvents() {
     await logout();
     exitApp();
   });
+
+  bindDashboardEvents();
 
   // Sidebar navigation, desktop collapse & mobile drawer
   document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
