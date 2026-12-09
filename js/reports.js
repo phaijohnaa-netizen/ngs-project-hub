@@ -1195,6 +1195,7 @@ export function createDefaultMentorReport(project, monthYm = '') {
       dateRange: '',
       progress: '',
       activities: '',
+      photos: [],
     })),
     notes: '',
     updatedAt: '',
@@ -1243,6 +1244,15 @@ export function renderMonthlyMentorReportHtml(project, reportData, reportSetting
     )
     .join('');
 
+  const safePhotoUrl = (u) =>
+    typeof u === 'string' && /^(data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+|https:\/\/\S+)$/.test(u);
+  const photosHtml = (w) => {
+    const list = (Array.isArray(w.photos) ? w.photos : []).filter(safePhotoUrl).slice(0, 3);
+    return list.length
+      ? `<div class="mr-report-photos">${list.map((u) => `<img src="${escapeHtml(u)}" alt="" referrerpolicy="no-referrer" />`).join('')}</div>`
+      : '';
+  };
+
   const weekRows = weeks
     .map(
       (w, idx) => `
@@ -1250,7 +1260,7 @@ export function renderMonthlyMentorReportHtml(project, reportData, reportSetting
         <td class="text-center"><strong>សប្តាហ៍ទី${toKhmerDigitsStr(w.weekNo || idx + 1)}</strong></td>
         <td class="text-center">${escapeHtml(w.dateRange || '-')}</td>
         <td style="white-space:pre-line;">${escapeHtml(w.progress || '')}</td>
-        <td style="white-space:pre-line;">${escapeHtml(w.activities || '')}</td>
+        <td><div style="white-space:pre-line;">${escapeHtml(w.activities || '')}</div>${photosHtml(w)}</td>
       </tr>`
     )
     .join('');

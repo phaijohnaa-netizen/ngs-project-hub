@@ -690,3 +690,10 @@
     page-break-inside: avoid !important;
   }
 }
+
+/* Monthly Mentor Report photos: keep inside table cell */
+@media print {
+  .mr-report-photos { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; page-break-inside: avoid; break-inside: avoid; }
+  .mr-report-photos img { height: 24mm; max-height: 24mm; max-width: 48%; width: auto; object-fit: cover; border: 0.3pt solid #666; }
+  .mr-photo-add, .mr-photo-thumbs { display: none !important; }
+}

@@ -3154,6 +3154,7 @@ function collectMentorReportFromForm() {
     dateRange: tr.querySelector('.mr-week-date')?.value.trim() || '',
     progress: tr.querySelector('.mr-week-progress')?.value.trim() || '',
     activities: tr.querySelector('.mr-week-activities')?.value.trim() || '',
+    photos: [...(mentorReportPhotos[i] || [])],
   }));
   return {
     id: project ? `mr_${project.id}_${month}` : '',
@@ -3169,9 +3170,60 @@ function collectMentorReportFromForm() {
   };
 }
 
+// Photos per week live here (data URLs are too large to keep in DOM attributes).
+const MR_MAX_PHOTOS_PER_WEEK = 3;
+const MR_PHOTO_MAX_DATA_URL_LENGTH = 100000; // ≈75 KB binary; 4 weeks × 3 photos ≈ 900 KB worst case
+let mentorReportPhotos = [[], [], [], []];
+
+function isSafeMentorPhotoUrl(url) {
+  return typeof url === 'string' && /^(data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+|https:\/\/\S+)$/.test(url);
+}
+
+/** Resize to max width 640px (keeping aspect ratio) and re-encode as JPEG until it fits the size cap. */
+async function compressMentorReportPhoto(file) {
+  if (!file.type.startsWith('image/')) throw new Error('សូមជ្រើសរើសឯកសាររូបភាព។');
+  if (file.size > MAX_PHOTO_FILE_BYTES) throw new Error('រូបភាពធំពេក (អតិបរមា ១០MB)។');
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await loadImage(objectUrl);
+    const canvas = document.createElement('canvas');
+    for (const [maxW, quality] of [[640, 0.7], [640, 0.55], [480, 0.55], [360, 0.5]]) {
+      const scale = Math.min(1, maxW / img.naturalWidth);
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL('image/jpeg', quality);
+      if (dataUrl.length <= MR_PHOTO_MAX_DATA_URL_LENGTH) return dataUrl;
+    }
+    throw new Error('មិនអាចបង្រួមរូបភាពនេះបានទេ។ សូមជ្រើសរើសរូបភាពផ្សេង។');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function renderMentorReportPhotoThumbs(idx) {
+  const box = document.querySelector(`#mr-weeks-tbody tr[data-week="${idx + 1}"] .mr-photo-thumbs`);
+  if (!box) return;
+  box.innerHTML = (mentorReportPhotos[idx] || [])
+    .map(
+      (src, pi) => `
+        <span class="mr-photo-thumb">
+          <img src="${escapeHtml(src)}" alt="រូបភាព ${pi + 1}" />
+          <button type="button" class="mr-photo-remove" data-week-idx="${idx}" data-photo-idx="${pi}" title="លុបរូបភាព" aria-label="លុបរូបភាព">×</button>
+        </span>`
+    )
+    .join('');
+}
+
 function renderMentorReportWeeksEditor(weeks = []) {
   const tbody = $('mr-weeks-tbody');
   if (!tbody) return;
+  mentorReportPhotos = [0, 1, 2, 3].map((i) =>
+    (Array.isArray(weeks[i]?.photos) ? weeks[i].photos : []).filter(isSafeMentorPhotoUrl).slice(0, MR_MAX_PHOTOS_PER_WEEK)
+  );
   tbody.innerHTML = [1, 2, 3, 4]
     .map((n, idx) => {
       const w = weeks[idx] || { weekNo: n, dateRange: '', progress: '', activities: '' };
@@ -3180,10 +3232,41 @@ function renderMentorReportWeeksEditor(weeks = []) {
           <td style="text-align:center;font-weight:700;">សប្តាហ៍ទី ${n}</td>
           <td><input type="text" class="input-control mr-week-date" placeholder="ឧ. ០១-០៧ ធ្នូ" value="${escapeHtml(w.dateRange || '')}" /></td>
           <td><textarea class="input-control mr-week-progress" rows="2" placeholder="វឌ្ឍនភាពការងារ...">${escapeHtml(w.progress || '')}</textarea></td>
-          <td><textarea class="input-control mr-week-activities" rows="2" placeholder="សកម្មភាព ឬតំណភ្ជាប់រូបភាព...">${escapeHtml(w.activities || '')}</textarea></td>
+          <td>
+            <textarea class="input-control mr-week-activities" rows="2" placeholder="សកម្មភាព ឬតំណភ្ជាប់រូបភាព...">${escapeHtml(w.activities || '')}</textarea>
+            <div class="mr-photo-thumbs"></div>
+            <label class="btn btn-secondary btn-sm mr-photo-add">📷 បន្ថែមរូបភាព (អតិបរមា ${MR_MAX_PHOTOS_PER_WEEK})
+              <input type="file" class="mr-week-photo-input" accept="image/*" multiple hidden />
+            </label>
+          </td>
         </tr>`;
     })
     .join('');
+  [0, 1, 2, 3].forEach(renderMentorReportPhotoThumbs);
+}
+
+async function handleMentorReportPhotoFiles(input) {
+  const tr = input.closest('tr[data-week]');
+  const idx = Number(tr?.dataset.week) - 1;
+  const files = Array.from(input.files || []);
+  input.value = '';
+  if (!(idx >= 0 && idx < 4) || !files.length) return;
+  const room = MR_MAX_PHOTOS_PER_WEEK - mentorReportPhotos[idx].length;
+  if (room <= 0) return showToast(`រូបភាពអតិបរមា ${MR_MAX_PHOTOS_PER_WEEK} សម្រាប់មួយសប្តាហ៍។`, 'warning');
+  if (files.length > room) showToast(`បន្ថែមបានតែ ${room} រូបទៀតប៉ុណ្ណោះ។`, 'warning');
+  let added = 0;
+  for (const file of files.slice(0, room)) {
+    try {
+      mentorReportPhotos[idx].push(await compressMentorReportPhoto(file));
+      added += 1;
+    } catch (err) {
+      showToast(err.message || 'មិនអាចបន្ថែមរូបភាពបានទេ', 'danger');
+    }
+  }
+  if (added) {
+    renderMentorReportPhotoThumbs(idx);
+    scheduleMentorReportDraftSave();
+  }
 }
 
 function renderMentorReportPreviewOnly() {
@@ -3282,7 +3365,21 @@ function renderMentorReportView() {
 function bindMentorReportEvents() {
   $('mr-project-select')?.addEventListener('change', () => loadMentorReportFormForSelection(false));
   $('mr-month')?.addEventListener('change', () => loadMentorReportFormForSelection(false));
-  $('mentor-report-form')?.addEventListener('input', scheduleMentorReportDraftSave);
+  $('mentor-report-form')?.addEventListener('input', (e) => {
+    if (e.target.classList?.contains('mr-week-photo-input')) return; // handled on change
+    scheduleMentorReportDraftSave();
+  });
+  $('mr-weeks-tbody')?.addEventListener('change', (e) => {
+    if (e.target.classList?.contains('mr-week-photo-input')) handleMentorReportPhotoFiles(e.target);
+  });
+  $('mr-weeks-tbody')?.addEventListener('click', (e) => {
+    const btn = e.target.closest?.('.mr-photo-remove');
+    if (!btn) return;
+    const wi = Number(btn.dataset.weekIdx);
+    mentorReportPhotos[wi]?.splice(Number(btn.dataset.photoIdx), 1);
+    renderMentorReportPhotoThumbs(wi);
+    scheduleMentorReportDraftSave();
+  });
 
   $('save-mentor-report-btn')?.addEventListener('click', async () => {
     const project = getActiveMentorReportProject();
