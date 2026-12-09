@@ -412,11 +412,28 @@ export async function updateProjectReportLink(projectId, link, user, settings) {
 /**
  * Bulk-set evalStatus = "វាយតម្លៃបាន" for all complete projects in a given round that are currently "រង់ចាំពិនិត្យ".
  */
+/** Merge only the evaluation-derived fields of an evaluated record (never touches scores/evaluators). */
+function pickEvaluationFields(p, extra = {}) {
+  return {
+    evalStatus: p.evalStatus,
+    penalty: p.penalty,
+    rawAverage: p.rawAverage,
+    finalScore: p.finalScore,
+    result: p.result,
+    ...extra,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+async function mergeFieldsForProjects(projects, buildFields) {
+  await Promise.all(projects.map((p) => dbAdapter.mergeDocFields('projects', p.id, buildFields(p))));
+}
+
 export async function bulkApproveCompleteProjects(round, user) {
   if (!canEditEvalStatus(user)) {
     throw new Error('គ្មានសិទ្ធិអនុវត្តសកម្មភាពនេះទេ។');
   }
-  const all = (await dbAdapter.getCollection('projects')).map(normalizeProjectRecord);
+  const all = (await dbAdapter.getCollection('projects', true)).map(normalizeProjectRecord);
   const toUpdate = all.filter(
     (p) =>
       (!round || p.round === round) &&
@@ -425,10 +442,8 @@ export async function bulkApproveCompleteProjects(round, user) {
   );
   if (toUpdate.length === 0) return 0;
 
-  const updated = toUpdate.map((p) =>
-    applyEvaluationRules({ ...p, evalStatus: EVAL_READY, updatedAt: new Date().toISOString() })
-  );
-  await dbAdapter.saveCollectionBatch('projects', updated);
+  const updated = toUpdate.map((p) => applyEvaluationRules({ ...p, evalStatus: EVAL_READY }));
+  await mergeFieldsForProjects(updated, (p) => pickEvaluationFields(p));
   return updated.length;
 }
 
@@ -452,7 +467,7 @@ export async function bulkUpdateSelectedProjects(projectIds = [], updates = {}, 
   if (!projectIds.length) return 0;
 
   const idSet = new Set(projectIds);
-  const all = (await dbAdapter.getCollection('projects')).map(normalizeProjectRecord);
+  const all = (await dbAdapter.getCollection('projects', true)).map(normalizeProjectRecord);
   const targets = all.filter((p) => idSet.has(p.id));
   if (targets.length === 0) return 0;
 
@@ -462,11 +477,10 @@ export async function bulkUpdateSelectedProjects(projectIds = [], updates = {}, 
       evalStatus: updates.evalStatus || p.evalStatus,
       round: updates.round || p.round,
       penalty: updates.penalty === undefined ? p.penalty : parsePenalty(updates.penalty),
-      updatedAt: new Date().toISOString(),
     })
   );
 
-  await dbAdapter.saveCollectionBatch('projects', nextDocs);
+  await mergeFieldsForProjects(nextDocs, (p) => pickEvaluationFields(p, { round: p.round }));
   return nextDocs.length;
 }
 
@@ -552,7 +566,7 @@ export async function executeDataCleanup(
   }
 
   const [allProjects, allUsers] = await Promise.all([
-    dbAdapter.getCollection('projects'),
+    dbAdapter.getCollection('projects', true),
     dbAdapter.getCollection('users'),
   ]);
   const normalizedProjects = allProjects.map(normalizeProjectRecord);
@@ -580,8 +594,7 @@ export async function executeDataCleanup(
     const targets = normalizedProjects.filter(
       (p) => (!campus || p.campus === campus) && (!round || p.round === round)
     );
-    const cleared = targets.map((p) => ({
-      ...p,
+    const clearedFields = {
       evaluator1Id: '',
       evaluator1Name: '',
       evaluator2Id: '',
@@ -598,12 +611,9 @@ export async function executeDataCleanup(
       finalScore: null,
       result: '',
       rank: null,
-      updatedAt: new Date().toISOString(),
-    }));
-    if (cleared.length > 0) {
-      await dbAdapter.saveCollectionBatch('projects', cleared);
-    }
-    return { deletedProjects: 0, deletedUsers: 0, clearedScores: cleared.length };
+    };
+    await mergeFieldsForProjects(targets, () => ({ ...clearedFields, updatedAt: new Date().toISOString() }));
+    return { deletedProjects: 0, deletedUsers: 0, clearedScores: targets.length };
   }
 
   const targets = normalizedProjects.filter(

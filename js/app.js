@@ -157,7 +157,7 @@ const state = {
   importPreview: null,
   folderLinkPreview: null,
   // 3-Layer Zero Data-Loss & Backup state
-  hasUnsavedChanges: false,
+  dirtyKeys: new Set(),
   pendingRestoreBackup: null,
   activeProjectDraftKey: null,
   activeProjectOriginal: null,
@@ -249,10 +249,18 @@ function setCloudSyncStatus(mode = 'saved', customText = '') {
       : `✅ បានរក្សាទុកលើ Cloud រួចរាល់ (${stamp})`);
 }
 
-function markUnsavedChanges(dirty) {
-  state.hasUnsavedChanges = Boolean(dirty);
+// Dirty state is tracked per form/view key ('project' | 'scoring' | 'mentorReport'),
+// so closing one modal never clears unsaved-change protection of another form.
+function hasAnyUnsavedChanges() {
+  return state.dirtyKeys.size > 0;
+}
+
+function markUnsavedChanges(dirty, key = 'general') {
   if (dirty) {
+    state.dirtyKeys.add(key);
     setCloudSyncStatus('unsaved');
+  } else {
+    state.dirtyKeys.delete(key);
   }
 }
 
@@ -282,7 +290,7 @@ function closeModal(id) {
   if (id === 'project-modal' || id === 'scoring-modal') {
     clearTimeout(state.projectDraftTimer);
     clearTimeout(state.scoringDraftTimer);
-    state.hasUnsavedChanges = false;
+    state.dirtyKeys.delete(id === 'project-modal' ? 'project' : 'scoring');
     if (typeof navigator === 'undefined' || navigator.onLine) {
       setCloudSyncStatus('saved', isUsingDemoMode() ? '✅ Local Offline រួចរាល់' : '✅ បានរក្សាទុកលើ Cloud រួចរាល់');
     }
@@ -1020,7 +1028,7 @@ function applyProjectFormValues(source) {
 
 function scheduleProjectDraftSave() {
   if (!state.activeProjectDraftKey) return;
-  markUnsavedChanges(true);
+  markUnsavedChanges(true, 'project');
   clearTimeout(state.projectDraftTimer);
   state.projectDraftTimer = setTimeout(() => {
     const saved = draftManager.saveDraft(state.activeProjectDraftKey, collectProjectFormDraft());
@@ -1039,7 +1047,7 @@ function openProjectModal(project = null, skipDraftCheck = false) {
   state.activeProjectOriginal = project;
   state.activeProjectDraftKey = isEdit ? `project_${project.id}` : 'project_new';
   clearTimeout(state.projectDraftTimer);
-  state.hasUnsavedChanges = false;
+  state.dirtyKeys.delete('project');
   renderDraftStatusBanner('project-draft-status', '');
 
   $('project-modal-title').textContent = isEdit ? `កែប្រែគម្រោង (${project.code})` : 'ចុះឈ្មោះគម្រោងថ្មី';
@@ -1103,7 +1111,7 @@ function openProjectModal(project = null, skipDraftCheck = false) {
     const existingDraft = draftManager.loadDraft(state.activeProjectDraftKey);
     if (existingDraft?.data) {
       applyProjectFormValues(existingDraft.data);
-      markUnsavedChanges(true);
+      markUnsavedChanges(true, 'project');
       renderDraftStatusBanner(
         'project-draft-status',
         `♻️ បានស្តារទិន្នន័យព្រាង (Draft) ស្វ័យប្រវត្តិពីម៉ោង ${formatSyncTime(existingDraft.updatedAt)} — សូមចុច "រក្សាទុកទិន្នន័យ (Save)" ដើម្បីរក្សាទុកលើ Cloud`,
@@ -1784,8 +1792,8 @@ async function saveScoringEvaluation(updates) {
     const saved = await updateProjectEvaluation(projectId, updates, state.user);
     await loadAllData(false);
     if (activeScoringProject?.id === projectId) {
-      activeScoringProject.evalStatus = saved.evalStatus;
-      activeScoringProject.penalty = saved.penalty;
+      const refreshed = state.allProjects.find((p) => p.id === projectId);
+      activeScoringProject = refreshed || { ...activeScoringProject, evalStatus: saved.evalStatus, penalty: saved.penalty };
     }
     showToast('បានរក្សាទុកស្ថានភាពវាយតម្លៃ!', 'success');
   } catch (err) {
@@ -1912,7 +1920,7 @@ function applyScoringFormMode() {
 
 function scheduleScoringDraftSave() {
   if (!state.activeScoringDraftKey) return;
-  markUnsavedChanges(true);
+  markUnsavedChanges(true, 'scoring');
   clearTimeout(state.scoringDraftTimer);
   state.scoringDraftTimer = setTimeout(() => {
     const saved = draftManager.saveDraft(state.activeScoringDraftKey, {
@@ -1933,7 +1941,7 @@ function scheduleScoringDraftSave() {
 function openScoringModal(project) {
   activeScoringProject = project;
   clearTimeout(state.scoringDraftTimer);
-  state.hasUnsavedChanges = false;
+  state.dirtyKeys.delete('scoring');
   renderDraftStatusBanner('scoring-draft-status', '');
 
   $('scoring-modal-title').textContent = `ដាក់ពិន្ទុគម្រោង ${project.code} (${project.round || 'ជុំទី១'})`;
@@ -2015,14 +2023,14 @@ function openScoringModal(project) {
           formItems = existingDraft.data.evalForm.items || formItems;
           interviewDate = existingDraft.data.evalForm.interviewDate ?? interviewDate;
         }
-        markUnsavedChanges(true);
+        markUnsavedChanges(true, 'scoring');
         renderDraftStatusBanner(
           'scoring-draft-status',
           `♻️ បានស្តារព្រាងពិន្ទុស្វ័យប្រវត្តិពីម៉ោង ${formatSyncTime(existingDraft.updatedAt)} — សូមចុច "រក្សាទុកទិន្នន័យ (Save)"`,
           'draft-recovered',
           () => {
             draftManager.clearDraft(state.activeScoringDraftKey);
-            state.hasUnsavedChanges = false;
+            state.dirtyKeys.delete('scoring');
             syncSlotInputs(true);
             showToast('បានលុបព្រាងពិន្ទុរួចរាល់!', 'info');
           }
@@ -2322,7 +2330,7 @@ function bindEvents() {
       clearTimeout(state.projectDraftTimer);
       if (state.activeProjectDraftKey) draftManager.clearDraft(state.activeProjectDraftKey);
       draftManager.clearDraft('project_new');
-      state.hasUnsavedChanges = false;
+      state.dirtyKeys.delete('project');
       closeModal('project-modal');
       await loadAllData(false);
       setCloudSyncStatus('saved');
@@ -2832,7 +2840,7 @@ function bindEvents() {
       );
       clearTimeout(state.scoringDraftTimer);
       if (state.activeScoringDraftKey) draftManager.clearDraft(state.activeScoringDraftKey);
-      state.hasUnsavedChanges = false;
+      state.dirtyKeys.delete('scoring');
       closeModal('scoring-modal');
       await loadAllData(false);
       setCloudSyncStatus('saved');
@@ -2848,7 +2856,7 @@ function bindEvents() {
 
   // Layer 2: Unsaved changes browser warning & online/offline status listener
   window.onbeforeunload = (e) => {
-    if (!state.hasUnsavedChanges) return undefined;
+    if (!hasAnyUnsavedChanges()) return undefined;
     e.preventDefault();
     e.returnValue = '';
     return '';
@@ -2858,7 +2866,7 @@ function bindEvents() {
     showToast('គ្មានអ៊ីនធឺណិត — ការកែប្រែនឹងត្រូវរក្សាទុកក្នុង Offline Queue ដោយស្វ័យប្រវត្តិ', 'warning');
   });
   window.addEventListener('online', () => {
-    setCloudSyncStatus(state.hasUnsavedChanges ? 'unsaved' : 'saved');
+    setCloudSyncStatus(hasAnyUnsavedChanges() ? 'unsaved' : 'saved');
     showToast('អ៊ីនធឺណិតបានភ្ជាប់ឡើងវិញ — ប្រព័ន្ធកំពុងធ្វើសមកាលកម្មជាមួយ Cloud!', 'success');
   });
 
@@ -3189,7 +3197,7 @@ function renderMentorReportPreviewOnly() {
 function scheduleMentorReportDraftSave() {
   renderMentorReportPreviewOnly();
   if (!state.activeMentorReportDraftKey) return;
-  markUnsavedChanges(true);
+  markUnsavedChanges(true, 'mentorReport');
   clearTimeout(state.mentorReportDraftTimer);
   state.mentorReportDraftTimer = setTimeout(() => {
     const saved = draftManager.saveDraft(state.activeMentorReportDraftKey, collectMentorReportFromForm());
@@ -3207,7 +3215,7 @@ function loadMentorReportFormForSelection(skipDraftCheck = false) {
   const project = getActiveMentorReportProject();
   const month = $('mr-month')?.value || '2026-12';
   clearTimeout(state.mentorReportDraftTimer);
-  state.hasUnsavedChanges = false;
+  state.dirtyKeys.delete('mentorReport');
   renderDraftStatusBanner('mentor-report-draft-status', '');
 
   const folderLink = project ? renderDriveLink(project, '📁 បើក Folder', 'btn btn-primary btn-sm') : '';
@@ -3231,14 +3239,14 @@ function loadMentorReportFormForSelection(skipDraftCheck = false) {
     const draft = draftManager.loadDraft(state.activeMentorReportDraftKey);
     if (draft?.data) {
       source = { ...source, ...draft.data };
-      markUnsavedChanges(true);
+      markUnsavedChanges(true, 'mentorReport');
       renderDraftStatusBanner(
         'mentor-report-draft-status',
         `♻️ បានស្តារព្រាងរបាយការណ៍ស្វ័យប្រវត្តិពីម៉ោង ${formatSyncTime(draft.updatedAt)} — សូមចុច "រក្សាទុកទិន្នន័យ (Save)"`,
         'draft-recovered',
         () => {
           draftManager.clearDraft(state.activeMentorReportDraftKey);
-          state.hasUnsavedChanges = false;
+          state.dirtyKeys.delete('mentorReport');
           loadMentorReportFormForSelection(true);
           showToast('បានលុបព្រាងរបាយការណ៍រួចរាល់!', 'info');
         }
@@ -3285,7 +3293,7 @@ function bindMentorReportEvents() {
       await dbAdapter.saveDoc('mentorReports', record);
       clearTimeout(state.mentorReportDraftTimer);
       if (state.activeMentorReportDraftKey) draftManager.clearDraft(state.activeMentorReportDraftKey);
-      state.hasUnsavedChanges = false;
+      state.dirtyKeys.delete('mentorReport');
       renderDraftStatusBanner('mentor-report-draft-status', '');
       state.mentorReports = await dbAdapter.getCollection('mentorReports', false);
       setCloudSyncStatus('saved');
@@ -3449,7 +3457,7 @@ async function saveProfilePhoto(photo) {
     renderAvatar($('sidebar-user-avatar'), state.user);
     $('profile-photo-form').reset();
     resetPhotoChoice();
-    setCloudSyncStatus(state.hasUnsavedChanges ? 'unsaved' : 'saved');
+    setCloudSyncStatus(hasAnyUnsavedChanges() ? 'unsaved' : 'saved');
     const done = photo ? 'បានរក្សាទុករូបថតប្រវត្តិរូបរួចរាល់!' : 'បានលុបរូបថតប្រវត្តិរូបរួចរាល់!';
     setSettingsMessage('settings-photo-message', done, 'success');
     showToast(done, 'success');
