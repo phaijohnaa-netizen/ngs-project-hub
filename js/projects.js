@@ -484,7 +484,7 @@ export async function bulkUpdateSelectedProjects(projectIds = [], updates = {}, 
   return nextDocs.length;
 }
 
-export const RESET_CONFIRM_PHRASE = 'លុបទិន្នន័យ';
+export const RESET_CONFIRM_PHRASE = 'delete';
 
 /**
  * Preview how many records & which codes will be affected by a Data Reset / Cleanup scope.
@@ -552,8 +552,27 @@ export function previewDataCleanup({ scope, selectedIds = [], campus = '', round
 
 /**
  * Execute a Two-Step Confirmed Data Reset / Cleanup action (Admin & Vice-Admin only).
- * Enforces confirmChecked === true AND confirmText === 'លុបទិន្នន័យ'.
+ * Enforces confirmChecked === true AND confirmText === 'delete' (case-insensitive, zero-width chars ignored).
  */
+const DELETE_CHUNK_SIZE = 10;
+
+/** Delete docs in parallel chunks (Promise.all per chunk) instead of one-by-one. */
+async function deleteDocsInChunks(collectionName, ids) {
+  for (let i = 0; i < ids.length; i += DELETE_CHUNK_SIZE) {
+    await Promise.all(ids.slice(i, i + DELETE_CHUNK_SIZE).map((id) => dbAdapter.deleteDoc(collectionName, id)));
+  }
+}
+
+/** Delete projects plus every mentor report that belongs to them (no orphaned reports). */
+async function deleteProjectsWithReports(projectIds) {
+  const idSet = new Set(projectIds);
+  const reports = await dbAdapter.getCollection('mentorReports', true);
+  const reportIds = reports.filter((r) => idSet.has(r.projectId)).map((r) => r.id);
+  await deleteDocsInChunks('projects', projectIds);
+  await deleteDocsInChunks('mentorReports', reportIds);
+  return reportIds.length;
+}
+
 export async function executeDataCleanup(
   { scope, selectedIds = [], campus = '', round = '', confirmChecked = false, confirmText = '' },
   actor
@@ -561,7 +580,7 @@ export async function executeDataCleanup(
   if (!canResetData(actor)) {
     throw new Error('មានតែប្រធាន និងអនុប្រធានប៉ុណ្ណោះដែលអាចសម្អាត ឬលុបទិន្នន័យបាន។');
   }
-  if (!confirmChecked || String(confirmText || '').trim() !== RESET_CONFIRM_PHRASE) {
+  if (!confirmChecked || normalizeText(confirmText).toLowerCase() !== RESET_CONFIRM_PHRASE) {
     throw new Error(`សូមធីកប្រអប់បញ្ជាក់ និងវាយពាក្យ "${RESET_CONFIRM_PHRASE}" ឱ្យបានត្រឹមត្រូវ។`);
   }
 
@@ -578,16 +597,16 @@ export async function executeDataCleanup(
         u.id !== actor.id &&
         /^usr_(mentor|vice|admin)_0\d$/.test(String(u.id || ''))
     );
-    for (const p of demoProjects) await dbAdapter.deleteDoc('projects', p.id);
-    for (const u of demoUsers) await dbAdapter.deleteDoc('users', u.id);
-    return { deletedProjects: demoProjects.length, deletedUsers: demoUsers.length, clearedScores: 0 };
+    const deletedReports = await deleteProjectsWithReports(demoProjects.map((p) => p.id));
+    await deleteDocsInChunks('users', demoUsers.map((u) => u.id));
+    return { deletedProjects: demoProjects.length, deletedUsers: demoUsers.length, deletedReports, clearedScores: 0 };
   }
 
   if (scope === 'selected') {
     const idSet = new Set(selectedIds);
     const targets = normalizedProjects.filter((p) => idSet.has(p.id));
-    for (const p of targets) await dbAdapter.deleteDoc('projects', p.id);
-    return { deletedProjects: targets.length, deletedUsers: 0, clearedScores: 0 };
+    const deletedReports = await deleteProjectsWithReports(targets.map((p) => p.id));
+    return { deletedProjects: targets.length, deletedUsers: 0, deletedReports, clearedScores: 0 };
   }
 
   if (scope === 'scores') {
@@ -619,6 +638,6 @@ export async function executeDataCleanup(
   const targets = normalizedProjects.filter(
     (p) => (!campus || p.campus === campus) && (!round || p.round === round)
   );
-  for (const p of targets) await dbAdapter.deleteDoc('projects', p.id);
-  return { deletedProjects: targets.length, deletedUsers: 0, clearedScores: 0 };
+  const deletedReports = await deleteProjectsWithReports(targets.map((p) => p.id));
+  return { deletedProjects: targets.length, deletedUsers: 0, deletedReports, clearedScores: 0 };
 }

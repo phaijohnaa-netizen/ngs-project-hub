@@ -25,6 +25,7 @@ import {
   inferProjectModule,
   isEligibleForEvaluation,
   matchModuleFromType,
+  normalizeText,
   toSafeUrl,
 } from './constants.js';
 import {
@@ -3023,13 +3024,18 @@ function bindEvents() {
         ? `នឹងសម្អាតពិន្ទុ និងការចាត់តាំងគណៈកម្មការលើគម្រោងចំនួន <strong>${preview.projectCount}</strong> (រក្សាគម្រោង និងគ្រូដឹកនាំ)`
         : `នឹងលុបគម្រោងចំនួន <strong>${preview.projectCount}</strong> ជាអចិន្ត្រៃយ៍ (មិនអាចត្រឡប់ក្រោយវិញបានទេ)`;
 
-    $('cleanup-preview-box').innerHTML = `<div><strong>${escapeHtml(preview.label)}</strong></div><div>${detailLine}</div>${codesText}`;
+    const emptyHint =
+      preview.totalCount === 0
+        ? `<div class="small" style="margin-top:6px;"><strong>⚠️ មិនមានទិន្នន័យត្រូវលុបទេ។</strong> បើចង់លុបគម្រោងពិត/ដែលបាននាំចូល សូមប្តូរវិសាលភាពទៅ <strong>ឃ) លុបគម្រោងទាំងអស់</strong>។</div>`
+        : '';
+
+    $('cleanup-preview-box').innerHTML = `<div><strong>${escapeHtml(preview.label)}</strong></div><div>${detailLine}</div>${codesText}${emptyHint}`;
     syncCleanupExecuteBtn(preview.totalCount);
   };
 
   const syncCleanupExecuteBtn = (targetCount = null) => {
     const checked = $('cleanup-confirm-check').checked;
-    const typed = $('cleanup-confirm-text').value.trim();
+    const typed = normalizeText($('cleanup-confirm-text').value).toLowerCase();
     const countOk = targetCount === null ? true : targetCount > 0;
     $('cleanup-execute-btn').disabled = !(checked && typed === RESET_CONFIRM_PHRASE && countOk);
   };
@@ -3070,6 +3076,10 @@ function bindEvents() {
     e.preventDefault();
     const scope = $('cleanup-scope').value;
     const showFilters = scope === 'scores' || scope === 'all';
+    const execBtn = $('cleanup-execute-btn');
+    const execLabel = execBtn.textContent;
+    execBtn.disabled = true;
+    execBtn.textContent = '⏳ កំពុងលុបទិន្នន័យ...';
     try {
       const res = await executeDataCleanup(
         {
@@ -3092,6 +3102,9 @@ function bindEvents() {
       }
     } catch (err) {
       showToast(err.message, 'danger');
+    } finally {
+      execBtn.textContent = execLabel;
+      syncCleanupExecuteBtn();
     }
   });
 

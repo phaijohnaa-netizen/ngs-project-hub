@@ -942,13 +942,14 @@ export const dbAdapter = {
 
   async refreshAll() {
     clearMemoryCache();
-    const [users, projects, settings, support] = await Promise.all([
+    const [users, projects, settings, support, mentorReports] = await Promise.all([
       this.getCollection('users', true),
       this.getCollection('projects', true),
       this.getSettings(true),
       this.getCollection('support', true),
+      this.getCollection('mentorReports', true),
     ]);
-    return { users, projects, settings, support };
+    return { users, projects, settings, support, mentorReports };
   },
 };
 
