@@ -1146,10 +1146,6 @@ body {
 
 @media (max-width: 900px) {
   .mobile-only { display: inline-flex; }
-  .topbar { padding: 0 14px; }
-  .topbar-subtitle { display: none; }
-  .topbar-user-badge .user-info-mini { display: none; }
-  .topbar-user-badge { padding: 3px; }
   .sidebar {
     transform: translateX(-100%);
     box-shadow: none;
@@ -2080,4 +2076,14 @@ button.topbar-user-badge:focus-visible { outline: 2px solid var(--gold-accent); 
 @media (max-width: 560px) {
   .dash-banner-filters, .dash-banner-filters .input-control { width: 100%; }
   .dash-module-row { grid-template-columns: minmax(100px, 140px) 1fr 36px; }
+}
+
+/* ==================== MOBILE OVERRIDES (must stay LAST) ====================
+   The "UI & Typography Polish" rules above reset .topbar / .topbar-user-badge
+   padding with the same specificity, so these mobile rules come after them. */
+@media (max-width: 900px) {
+  .topbar { padding: 0 14px; }
+  .topbar-subtitle { display: none; }
+  .topbar-user-badge .user-info-mini { display: none; }
+  .topbar-user-badge { padding: 3px; }
 }
