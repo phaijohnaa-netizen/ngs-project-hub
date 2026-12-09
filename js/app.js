@@ -99,6 +99,7 @@ import {
   commitExcelImport,
   commitFolderLinkImport,
   downloadSampleExcelTemplate,
+  listRegistrationSheets,
   parseOfficialExcel,
   previewFolderLinkImport,
 } from './importer.js';
@@ -156,7 +157,9 @@ const state = {
   selectedEvaluatorIds: new Set(),
   selectedSupportIds: new Set(),
   importPreview: null,
+  importBuffer: null,
   folderLinkPreview: null,
+  folderLinkBuffer: null,
   // 3-Layer Zero Data-Loss & Backup state
   dirtyKeys: new Set(),
   pendingRestoreBackup: null,
@@ -1352,6 +1355,7 @@ function renderImportPreview(preview) {
 
 function resetFolderLinkImport() {
   state.folderLinkPreview = null;
+  state.folderLinkBuffer = null;
   $('folder-link-file-input').value = '';
   $('folder-link-preview-area').classList.add('hidden');
 }
@@ -1400,6 +1404,7 @@ function bindFolderLinkImportEvents() {
         $('folder-link-round').value,
         state.user
       );
+      state.folderLinkBuffer = buf;
       renderFolderLinkPreview(preview);
     } catch (err) {
       resetFolderLinkImport();
@@ -2599,9 +2604,26 @@ function bindEvents() {
     if (!file) return;
     try {
       const buf = await file.arrayBuffer();
-      const preview = await parseOfficialExcel(buf, $('import-campus').value);
-      renderImportPreview(preview);
-      showToast(`បានអានគម្រោងចំនួន ${preview.stats.totalProjects} ពី Sheet "${preview.sheetName}"`, 'info');
+      state.importBuffer = buf;
+      const sheets = listRegistrationSheets(buf);
+      $('import-sheet').innerHTML = sheets.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
+      $('import-sheet-group').classList.toggle('hidden', sheets.length < 2);
+      await runProjectImportPreview();
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  });
+
+  async function runProjectImportPreview() {
+    if (!state.importBuffer) return;
+    const preview = await parseOfficialExcel(state.importBuffer, $('import-campus').value, $('import-sheet').value);
+    renderImportPreview(preview);
+    showToast(`បានអានគម្រោងចំនួន ${preview.stats.totalProjects} ពី Sheet "${preview.sheetName}"`, 'info');
+  }
+
+  $('import-sheet').addEventListener('change', async () => {
+    try {
+      await runProjectImportPreview();
     } catch (err) {
       showToast(err.message, 'danger');
     }
@@ -2609,6 +2631,8 @@ function bindEvents() {
 
   $('cancel-import-btn').addEventListener('click', () => {
     state.importPreview = null;
+    state.importBuffer = null;
+    $('import-sheet-group').classList.add('hidden');
     $('excel-file-input').value = '';
     $('import-preview-area').classList.add('hidden');
   });
@@ -2619,9 +2643,26 @@ function bindEvents() {
       const skipDuplicates = $('import-skip-duplicates').checked;
       const res = await commitExcelImport(state.importPreview, { skipDuplicates });
       state.importPreview = null;
+      state.importBuffer = null;
+      $('import-sheet-group').classList.add('hidden');
       $('excel-file-input').value = '';
       $('import-preview-area').classList.add('hidden');
       await loadAllData(true);
+      // Re-plan an already loaded folder-link workbook so "គម្រោងក្នុងជុំនេះ" reflects the new projects
+      if (state.folderLinkBuffer) {
+        try {
+          renderFolderLinkPreview(
+            await previewFolderLinkImport(
+              state.folderLinkBuffer,
+              $('folder-link-campus').value,
+              $('folder-link-round').value,
+              state.user
+            )
+          );
+        } catch (err) {
+          showToast(err.message, 'danger');
+        }
+      }
       showToast(
         `នាំចូលជោគជ័យ៖ បន្ថែមថ្មី ${res.importedProjects}, ធ្វើបច្ចុប្បន្នភាព ${res.updatedProjects || 0}, បង្កើតគ្រូថ្មី ${res.createdMentors} នាក់ (រំលង ${res.skippedProjects})`,
         'success'

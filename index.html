@@ -494,6 +494,10 @@
                 <label for="import-campus">ជ្រើសរើសសាខាសម្រាប់ទិន្នន័យនាំចូល (Campus)</label>
                 <select id="import-campus" class="input-control"></select>
               </div>
+              <div class="form-group hidden" id="import-sheet-group">
+                <label for="import-sheet">ជ្រើសរើស Sheet ចុះឈ្មោះ (Sheet)</label>
+                <select id="import-sheet" class="input-control"></select>
+              </div>
               <div class="form-group">
                 <label for="excel-file-input">ជ្រើសរើសឯកសារ Excel (.xlsx / .xls)</label>
                 <input type="file" id="excel-file-input" class="input-control" accept=".xlsx,.xls" />
@@ -1486,7 +1490,7 @@
        Add new js/ modules to the list below. -->
   <script>
     (() => {
-      const APP_VERSION = '2026-12-09.5';
+      const APP_VERSION = '2026-12-09.6';
       const modules = [
         'app', 'auth', 'constants', 'db', 'evaluators', 'firebase-config',
         'importer', 'khmer-date', 'projects', 'reports', 'rubrics', 'scoring',

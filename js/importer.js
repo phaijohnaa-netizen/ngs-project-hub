@@ -174,10 +174,34 @@ function slugifyEmail(nameEn, fallbackIndex) {
   return `${base || `mentor${fallbackIndex}`}@ngs.edu.kh`;
 }
 
+const CANONICAL_REGISTRATION_SHEETS = ['BT-ចុះឈ្មោះ', 'YK-ចុះឈ្មោះ', 'SW-ចុះឈ្មោះ'];
+
+/** Registration sheets of a workbook, best candidate first: exact canonical names, then other ចុះឈ្មោះ sheets (e.g. `BT- ចុះឈ្មោះ`). */
+export function findRegistrationSheets(sheetNames) {
+  const names = sheetNames || [];
+  const exact = names.filter((n) => CANONICAL_REGISTRATION_SHEETS.includes(n));
+  const trimmedCanonical = names.filter(
+    (n) => !exact.includes(n) && CANONICAL_REGISTRATION_SHEETS.includes(n.trim())
+  );
+  const others = names.filter((n) => !exact.includes(n) && !trimmedCanonical.includes(n) && n.includes('ចុះឈ្មោះ'));
+  return [...exact, ...trimmedCanonical, ...others];
+}
+
+/** Sheet names (best first) the Project Importer can offer; falls back to every sheet when none matches. */
+export function listRegistrationSheets(arrayBuffer) {
+  if (!window.XLSX) {
+    throw new Error('មិនអាចផ្ទុកបណ្ណាល័យ SheetJS (XLSX) បានទេ។ សូមពិនិត្យការតភ្ជាប់អ៊ីនធឺណិត។');
+  }
+  const names = window.XLSX.read(arrayBuffer, { type: 'array', bookSheets: true }).SheetNames || [];
+  const found = findRegistrationSheets(names);
+  return found.length > 0 ? found : names;
+}
+
 /**
  * Parse an uploaded Excel File (ArrayBuffer) and return a full preview object.
+ * `sheetName` (optional) forces a specific sheet; otherwise the best registration sheet is used.
  */
-export async function parseOfficialExcel(arrayBuffer, selectedCampus = 'BT') {
+export async function parseOfficialExcel(arrayBuffer, selectedCampus = 'BT', sheetName = '') {
   if (!window.XLSX) {
     throw new Error('មិនអាចផ្ទុកបណ្ណាល័យ SheetJS (XLSX) បានទេ។ សូមពិនិត្យការតភ្ជាប់អ៊ីនធឺណិត។');
   }
@@ -189,9 +213,7 @@ export async function parseOfficialExcel(arrayBuffer, selectedCampus = 'BT') {
   }
 
   const targetSheetName =
-    sheetNames.find((n) => n.trim() === 'BT-ចុះឈ្មោះ') ||
-    sheetNames.find((n) => n.includes('ចុះឈ្មោះ')) ||
-    sheetNames[0];
+    (sheetName && sheetNames.includes(sheetName) && sheetName) || findRegistrationSheets(sheetNames)[0] || sheetNames[0];
 
   const sheet = workbook.Sheets[targetSheetName];
   const matrix = window.XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
@@ -449,7 +471,7 @@ export async function commitExcelImport(preview, { skipDuplicates = false } = {}
       null;
 
     const importFields = {
-      campus: row.campus,
+      campus: normalizeCampusKey(row.campus),
       code: row.code,
       subjectKm: row.subjectKm,
       subjectEn: row.subjectEn,
@@ -478,6 +500,7 @@ export async function commitExcelImport(preview, { skipDuplicates = false } = {}
         ...importFields,
         mentorId: mentorId || match.mentorId || '',
         reportLink: row.reportUrl || match.reportLink || '',
+        round: normalizeRoundLabel(match.round),
         shortList: row.shortList,
       });
       updatedProjects++;
@@ -489,6 +512,7 @@ export async function commitExcelImport(preview, { skipDuplicates = false } = {}
       createdAt: new Date().toISOString(),
       ...importFields,
       mentorId,
+      round: 'ជុំទី១',
       reportLink: row.reportLink,
       shortList: row.shortList,
     });
