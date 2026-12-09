@@ -22,6 +22,8 @@ import {
   detectDuplicateStudents,
   evaluateCompleteness,
   generateProjectCode,
+  normalizeCampusKey,
+  normalizeRoundLabel,
   normalizeStudentKey,
 } from './projects.js';
 
@@ -462,6 +464,7 @@ export async function commitExcelImport(preview, { skipDuplicates = false } = {}
       students: row.students,
       studentCount: row.studentCount,
       isComplete: row.isComplete,
+      order: row.rowNumber, // Excel row number: preserves the sheet order in the Projects table
       updatedAt: new Date().toISOString(),
     };
 
@@ -483,6 +486,7 @@ export async function commitExcelImport(preview, { skipDuplicates = false } = {}
 
     await dbAdapter.saveDoc('projects', {
       id: generateId('prj'),
+      createdAt: new Date().toISOString(),
       ...importFields,
       mentorId,
       reportLink: row.reportLink,
@@ -585,7 +589,7 @@ function findFolderLinkColumns(sheet) {
 
 /** Real hyperlink target first; the cell text only when it is itself an http(s) URL. */
 function extractCellUrl(cell) {
-  for (const candidate of [cell?.l?.Target, cell?.v]) {
+  for (const candidate of [cell?.l?.Target, cell?.l?.location, cell?.v]) {
     const raw = normalizeText(String(candidate ?? ''));
     if (/^https?:\/\//i.test(raw)) {
       const url = toSafeUrl(raw);
@@ -614,7 +618,8 @@ export function parseFolderLinkExcel(arrayBuffer) {
       const code = normalizeText(String(codeCell?.v ?? ''));
       if (!code) continue;
       const linkCell = sheet[window.XLSX.utils.encode_cell({ r, c: cols.linkCol })];
-      rows.push({ rowNumber: r + 1, code, url: extractCellUrl(linkCell) });
+      // The hyperlink may sit on the link cell or on the code cell itself
+      rows.push({ rowNumber: r + 1, code, url: extractCellUrl(linkCell) || extractCellUrl(codeCell) });
     }
     if (rows.length === 0) throw new Error(`Sheet "${sheetName}" មិនមានទិន្នន័យក្រោមជួរក្បាលតារាងទេ។`);
     return { sheetName, rows };
@@ -628,7 +633,11 @@ export function parseFolderLinkExcel(arrayBuffer) {
  * projects) are never written.
  */
 export function planFolderLinkImport(rows, projects, campus, round) {
-  const inScope = projects.filter((p) => p.campus === campus && (p.round || 'ជុំទី១') === round);
+  const campusKey = normalizeCampusKey(campus);
+  const roundKey = normalizeRoundLabel(round);
+  const inScope = projects.filter(
+    (p) => normalizeCampusKey(p.campus) === campusKey && normalizeRoundLabel(p.round) === roundKey
+  );
   const exact = new Map();
   const folded = new Map();
   const addTo = (map, key, value) => map.set(key, [...(map.get(key) || []), value]);

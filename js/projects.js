@@ -253,11 +253,45 @@ export function computeProjectModuleRoundSummary(projects = []) {
   return { byModule, byRound, total: projects.length };
 }
 
+/** Canonical campus key (trimmed, upper-case) so ' bt ' and 'BT' match. */
+export function normalizeCampusKey(campus) {
+  return normalizeText(campus).toUpperCase();
+}
+
+/**
+ * Canonical round label: accepts 'ជុំទី១', 'ជុំទី ១', 'ជុំទី1', '1', '១', '2' … Empty/unknown → default 'ជុំទី១'.
+ */
+export function normalizeRoundLabel(round) {
+  const raw = normalizeText(String(round ?? ''));
+  const digit = raw.replace(/[១-៩]/g, (d) => String('១២៣៤៥៦៧៨៩'.indexOf(d) + 1)).match(/[1-9]/);
+  const label = digit ? ROUND_LABELS_BY_DIGIT[digit[0]] : '';
+  return label || (ROUNDS.includes(raw) ? raw : 'ជុំទី១');
+}
+const ROUND_LABELS_BY_DIGIT = Object.fromEntries(ROUNDS.map((r, i) => [String(i + 1), r]));
+
+/**
+ * Sort: campus -> round -> Excel row order (projects without `order` come after ordered ones)
+ * -> natural code order (Ba-HL-2 before Ba-HL-10).
+ */
+export function compareProjectsByExcelOrder(a, b) {
+  const campusCmp = normalizeCampusKey(a.campus).localeCompare(normalizeCampusKey(b.campus));
+  if (campusCmp) return campusCmp;
+  const roundCmp = ROUNDS.indexOf(normalizeRoundLabel(a.round)) - ROUNDS.indexOf(normalizeRoundLabel(b.round));
+  if (roundCmp) return roundCmp;
+  const hasA = Number.isFinite(a.order);
+  const hasB = Number.isFinite(b.order);
+  if (hasA !== hasB) return hasA ? -1 : 1;
+  if (hasA && a.order !== b.order) return a.order - b.order;
+  return String(a.code || '').localeCompare(String(b.code || ''), undefined, { numeric: true });
+}
+
 /**
  * Fetch projects scoped by user role (mentor sees only their own mentored projects).
  */
 export async function listProjectsForUser(user, forceRefresh = false) {
-  const all = (await dbAdapter.getCollection('projects', forceRefresh)).map(normalizeProjectRecord);
+  const all = (await dbAdapter.getCollection('projects', forceRefresh))
+    .map(normalizeProjectRecord)
+    .sort(compareProjectsByExcelOrder);
   if (isMentor(user)) {
     return all.filter((p) => p.mentorId === user.id);
   }

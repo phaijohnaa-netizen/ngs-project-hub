@@ -1370,7 +1370,10 @@ function renderFolderLinkPreview(preview) {
   const listCodes = (rows) =>
     rows.slice(0, 10).map((r) => r.code).join(', ') + (rows.length > 10 ? ` … (+${rows.length - 10})` : '');
   const warnings = [
-    preview.unmatched.length ? `មិនត្រូវគ្នា៖ ${listCodes(preview.unmatched)}` : '',
+    s.scopeProjects === 0
+      ? `មិនមានគម្រោងសម្រាប់សាខា ${preview.campus} • ${preview.round} ទេ។ សូម Import ឯកសារ Excel គម្រោងមេ (Projects) សម្រាប់សាខា និងជុំនេះជាមុនសិន មុននឹង Import តំណភ្ជាប់ Folder។`
+      : '',
+    preview.unmatched.length && s.scopeProjects > 0 ? `មិនត្រូវគ្នា៖ ${listCodes(preview.unmatched)}` : '',
     preview.noLink.length ? `គ្មានតំណភ្ជាប់ http(s) (រំលង ${s.noLink})៖ ${listCodes(preview.noLink)}` : '',
     preview.ambiguous.length ? `លេខកូដស្ទួន មិនអាចកំណត់បាន (រំលង ${s.ambiguous})៖ ${listCodes(preview.ambiguous)}` : '',
   ].filter(Boolean);
