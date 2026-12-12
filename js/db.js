@@ -604,6 +604,19 @@ export function clearMemoryCache() {
   memoryCache.mentorReports = null;
 }
 
+/** On logout: drop cached cloud copies and unsaved drafts. Offline-mode data is the only copy, so it stays. */
+export function clearSessionData() {
+  try {
+    const prefixes = [DRAFT_PREFIX, 'ngs_hub_cloud_cache_'];
+    Object.keys(localStorage)
+      .filter((key) => prefixes.some((p) => key.startsWith(p)))
+      .forEach((key) => localStorage.removeItem(key));
+  } catch {
+    // no localStorage in this context
+  }
+  clearMemoryCache();
+}
+
 export function generateId(prefix = 'id') {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }

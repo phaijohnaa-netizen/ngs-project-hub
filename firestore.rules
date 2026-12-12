@@ -303,15 +303,25 @@ service cloud.firestore {
       // the client filters to the mentor's own projects.
       allow read: if isRegistered();
 
-      // Mentor can create a report only for themselves; committee managers can create for any mentor
-      allow create: if isCommitteeManager()
-                    || (isRegistered() && request.resource.data.mentorId == profileId());
+      // The report names its writer as mentor, and that writer mentors the project
+      function isForOwnProject(me) {
+        let d = request.resource.data;
+        let path = /databases/$(database)/documents/ngs_projects/$(d.projectId);
+        return d.mentorId == me && exists(path) && get(path).data.get('mentorId', '') == me;
+      }
 
-      // Mentor can update only their own report and cannot reassign ownership
+      // Mentor can create a report only for their own project; committee managers can create for any
+      allow create: if isCommitteeManager()
+                    || (isRegistered()
+                        && isForOwnProject(profileId())
+                        && reportId == 'mr_' + request.resource.data.projectId + '_' + request.resource.data.month);
+
+      // Mentor can update only their own report and cannot reassign ownership or move it to another project
       allow update: if isCommitteeManager()
                     || (isRegistered()
                         && resource.data.mentorId == profileId()
-                        && request.resource.data.mentorId == profileId());
+                        && request.resource.data.projectId == resource.data.projectId
+                        && isForOwnProject(profileId()));
 
       // Reports are only deleted together with their project, after a full backup
       allow delete: if isSystemAdmin() || isProjectLead();

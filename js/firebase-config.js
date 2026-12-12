@@ -61,6 +61,7 @@ export {
   SYSTEM_OWNER_EMAIL,
   buildFullBackupSnapshot,
   clearMemoryCache,
+  clearSessionData,
   createAuthUserWithSecondaryApp,
   dbAdapter,
   deduplicateUsersInDb,

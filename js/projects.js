@@ -415,8 +415,8 @@ export async function saveProject(projectInput, user, settings, { base = null } 
       id: generateId('prj'),
       code: form.code || newCode(),
       evalStatus: canEditEvalStatus(user) ? form.evalStatus : 'រង់ចាំពិនិត្យ',
-      // Only new projects default to the creator
-      mentorId: isMentor(user) ? user.id : form.mentorId || user.id,
+      // A manager who picks no mentor leaves it unassigned rather than becoming the mentor
+      mentorId: isMentor(user) ? user.id : form.mentorId,
       studentCount: form.students.length,
       penalty: 0,
       updatedAt,

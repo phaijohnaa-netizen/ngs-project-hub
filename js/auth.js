@@ -17,6 +17,7 @@ import {
   DEFAULT_DEMO_USERS,
   SYSTEM_OWNER_EMAIL,
   clearMemoryCache,
+  clearSessionData,
   createAuthUserWithSecondaryApp,
   dbAdapter,
   generateId,
@@ -238,6 +239,7 @@ export async function logout() {
     }
   }
   setCurrentUser(null);
+  clearSessionData();
 }
 
 // ==================== 4-ROLE PERMISSION HELPERS ====================
@@ -369,6 +371,12 @@ export function canEditProject(user, project, settings) {
     return project.mentorId === user.id && !isRegistrationLocked(settings);
   }
   return false;
+}
+
+/** Monthly reports: mentors only for their own project; project managers for any */
+export function canSaveMentorReport(user, project) {
+  if (!user || !project) return false;
+  return canManageProjects(user) || project.mentorId === user.id;
 }
 
 /** Full JSON backup: system_admin and project_lead only */

@@ -63,6 +63,7 @@ import {
   canScoreProject,
   canViewAllScoring,
   canViewSettings,
+  canSaveMentorReport,
   canViewUsers,
   changeOwnPassword,
   deleteUser,
@@ -426,19 +427,6 @@ async function enterApp(user) {
   state.dashRound = '';
   await loadAllData(false);
   switchView('dashboard');
-}
-
-function exitApp() {
-  state.user = null;
-  $('app-shell').classList.add('hidden');
-  $('login-screen').classList.remove('hidden');
-  $('login-error').classList.add('hidden');
-  $('login-form').reset();
-  if ($('login-password')) $('login-password').type = 'password';
-  if ($('toggle-login-password-btn')) {
-    $('toggle-login-password-btn').textContent = '👁';
-    $('toggle-login-password-btn').setAttribute('aria-pressed', 'false');
-  }
 }
 
 async function loadAllData(forceRefresh = false) {
@@ -1130,7 +1118,7 @@ function openProjectModal(project = null, skipDraftCheck = false) {
   $('proj-id').value = project?.id || '';
 
   const mentorWrap = $('admin-mentor-select-wrap');
-  if (isAdmin(state.user)) {
+  if (canManageProjects(state.user)) {
     mentorWrap.classList.remove('hidden');
     const mentorOpts = state.users
       .map(
@@ -2234,8 +2222,15 @@ function bindEvents() {
   });
 
   $('logout-btn').addEventListener('click', async () => {
+    if (hasAnyUnsavedChanges() && !confirm('មានទិន្នន័យមិនទាន់រក្សាទុក។ ការចាកចេញនឹងលុបព្រាងទាំងនេះ។ បន្តចាកចេញ?')) return;
+    // Stop pending auto-saves so they cannot rewrite a draft after it is cleared
+    clearTimeout(state.projectDraftTimer);
+    clearTimeout(state.scoringDraftTimer);
+    clearTimeout(state.mentorReportDraftTimer);
+    state.dirtyKeys.clear();
     await logout();
-    exitApp();
+    // A reload also drops the previous user's data held in memory and on screen
+    location.reload();
   });
 
   bindDashboardEvents();
@@ -3498,6 +3493,10 @@ function bindMentorReportEvents() {
     if (!project) return showToast('សូមជ្រើសរើសគម្រោងជាមុនសិន។', 'warning');
     setCloudSyncStatus('saving');
     try {
+      // Checked against the latest copy: the project may have been reassigned since the page loaded
+      if (!canSaveMentorReport(state.user, await dbAdapter.getDocFresh('projects', project.id))) {
+        throw new Error('អ្នកអាចរក្សាទុករបាយការណ៍បានតែសម្រាប់គម្រោងដែលអ្នកដឹកនាំប៉ុណ្ណោះ។');
+      }
       const record = collectMentorReportFromForm();
       await dbAdapter.saveDoc('mentorReports', record);
       clearTimeout(state.mentorReportDraftTimer);
