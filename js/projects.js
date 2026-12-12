@@ -26,6 +26,7 @@ import {
   canEditEvalStatus,
   canEditProject,
   canResetData,
+  findUserReferences,
   isMentor,
 } from './auth.js';
 
@@ -569,10 +570,12 @@ export function previewDataCleanup({ scope, selectedIds = [], campus = '', round
 
   if (scope === 'demo') {
     const demoProjects = normalizedProjects.filter((p) => String(p.id || '').startsWith('prj_demo_'));
+    const keptProjects = normalizedProjects.filter((p) => !demoProjects.includes(p));
     const demoUsers = allUsers.filter(
       (u) =>
         u.id !== currentUserId &&
-        /^usr_(mentor|vice|admin)_0\d$/.test(String(u.id || ''))
+        /^usr_(mentor|vice|admin)_0\d$/.test(String(u.id || '')) &&
+        findUserReferences(u.id, keptProjects).length === 0
     );
     return {
       scope,
@@ -669,10 +672,12 @@ export async function executeDataCleanup(
 
   if (scope === 'demo') {
     const demoProjects = normalizedProjects.filter((p) => String(p.id || '').startsWith('prj_demo_'));
+    const keptProjects = normalizedProjects.filter((p) => !demoProjects.includes(p));
     const demoUsers = allUsers.filter(
       (u) =>
         u.id !== actor.id &&
-        /^usr_(mentor|vice|admin)_0\d$/.test(String(u.id || ''))
+        /^usr_(mentor|vice|admin)_0\d$/.test(String(u.id || '')) &&
+        findUserReferences(u.id, keptProjects).length === 0
     );
     await backupFirst(demoProjects.length + demoUsers.length);
     const deletedReports = await deleteProjectsWithReports(demoProjects.map((p) => p.id));

@@ -314,6 +314,19 @@ export async function parseOfficialExcel(arrayBuffer, selectedCampus = 'BT', she
       shortList: cellStr(row, COL.SHORT_LIST) || 'រង់ចាំពិនិត្យ',
       existingProjectId: matchedExisting ? matchedExisting.id : null,
       duplicateCodeInFile,
+      // Cells that were empty, where the values above are only defaults
+      blankCells: {
+        subjectEn: !cellStr(row, COL.SUBJECT_EN),
+        mentorGender: !cellStr(row, COL.MENTOR_GENDER),
+        shortList: !cellStr(row, COL.SHORT_LIST),
+        genders: students.map((_, i) => {
+          const filled = [0, 1, 2, 3].filter((s) => {
+            const at = COL.STUDENTS_START + s * 4;
+            return cellStr(row, at) || cellStr(row, at + 1);
+          });
+          return !cellStr(row, COL.STUDENTS_START + filled[i] * 4 + 2);
+        }),
+      },
     };
 
     const { isComplete } = evaluateCompleteness(projectDraft);
@@ -391,6 +404,50 @@ export async function parseOfficialExcel(arrayBuffer, selectedCampus = 'BT', she
       duplicateCodeRowsCount, // rows repeating a campus + code already seen earlier in the file (skipped)
     },
   };
+}
+
+/** A blank student cell keeps the stored value of the same student (matched by Khmer or English name). */
+function mergeStudents(stored, incoming, blankGenders = []) {
+  const list = Array.isArray(stored) ? stored : [];
+  return incoming.map((st, i) => {
+    const km = normalizeStudentKey(st.nameKm);
+    const en = normalizeStudentKey(st.nameEn);
+    const old = list.find(
+      (o) => o && ((km && normalizeStudentKey(o.nameKm) === km) || (en && normalizeStudentKey(o.nameEn) === en))
+    );
+    if (!old) return st;
+    return {
+      nameKm: st.nameKm || old.nameKm || '',
+      nameEn: st.nameEn || old.nameEn || '',
+      gender: (blankGenders[i] && old.gender) || st.gender,
+      className: st.className || old.className || '',
+    };
+  });
+}
+
+/**
+ * The fields a re-import writes onto an existing project. An empty Excel cell never replaces a stored value.
+ */
+export function buildImportUpdate(stored, row, importFields) {
+  const blank = row.blankCells || {};
+  const update = Object.fromEntries(
+    Object.entries(importFields).filter(([, v]) => v !== '' && !(Array.isArray(v) && v.length === 0))
+  );
+
+  if (update.students) {
+    update.students = mergeStudents(stored.students, update.students, blank.genders);
+    update.studentCount = update.students.length;
+  } else {
+    delete update.studentCount;
+  }
+  if (!update.projectType) delete update.module;
+  if (blank.mentorGender && stored.mentorGender) delete update.mentorGender;
+  if (blank.subjectEn && stored.subjectEn && (update.subjectKm ?? stored.subjectKm) === stored.subjectKm) {
+    delete update.subjectEn;
+  }
+  if (!(blank.shortList && stored.shortList)) update.shortList = row.shortList;
+  update.isComplete = evaluateCompleteness({ ...stored, ...update }).isComplete;
+  return update;
 }
 
 /**
@@ -496,11 +553,10 @@ export async function commitExcelImport(preview, { skipDuplicates = false } = {}
       // mentorId is replaced only when the row resolves to one, and reportLink only by a real http(s) URL
       // (bulk-imported folder links survive a re-import).
       await dbAdapter.mergeDocFields('projects', match.id, {
-        ...importFields,
+        ...buildImportUpdate(match, row, importFields),
         ...(mentorId ? { mentorId } : {}),
         ...(row.reportUrl ? { reportLink: row.reportUrl } : {}),
         round: normalizeRoundLabel(match.round),
-        shortList: row.shortList,
       });
       updatedProjects++;
       continue;

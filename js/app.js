@@ -2762,13 +2762,26 @@ function bindEvents() {
   $('auto-assign-btn').addEventListener('click', async () => {
     try {
       const round = $('committee-round').value;
+      let skipped = 0;
       const assigned = await runAutoAssignEvaluators(
         Array.from(state.selectedEvaluatorIds),
         round,
-        state.user
+        state.user,
+        {
+          confirmPlan: (plan) => {
+            skipped = plan.skipped;
+            return confirm(
+              `ចាត់តាំងស្វ័យប្រវត្តិ (${round})\n` +
+                `• ចាត់តាំង ${plan.assign} គម្រោង (ក្នុងនោះ ${plan.replace} នឹងប្តូរគណៈកម្មការដែលមានស្រាប់)\n` +
+                `• រំលង ${plan.skipped} គម្រោងដែលមានពិន្ទុរួចហើយ\n` +
+                'ចុច OK ដើម្បីបន្ត ឬ Cancel ដើម្បីបោះបង់។'
+            );
+          },
+        }
       );
+      if (!assigned) return;
       await loadAllData(false);
-      showToast(`ចាត់តាំងស្វ័យប្រវត្តិជោគជ័យសម្រាប់ ${assigned.length} គម្រោង (${round})!`, 'success');
+      showToast(`ចាត់តាំងស្វ័យប្រវត្តិជោគជ័យសម្រាប់ ${assigned.length} គម្រោង (${round}) · រំលង ${skipped} ដែលមានពិន្ទុ`, 'success');
     } catch (err) {
       showToast(err.message, 'danger');
     }

@@ -79,17 +79,27 @@ export function getAllowedEvaluatorsForSlot(project, slot, evaluatorPool = []) {
   );
 }
 
+/** True once either evaluator has entered a score; such a committee must not be replaced automatically. */
+export function isScoredProject(p) {
+  return [p.score1, p.score2].some((v) => v !== null && v !== undefined && v !== '');
+}
+
 /**
  * Pure Auto-Assign Algorithm (Cross-subject allowed, least-loaded greedy,
  * assigns mentors with the most projects first to guarantee workload diff <= 1).
  */
 export function computeAutoAssignments(projects = [], selectedEvaluators = [], round = '') {
-  const eligible = projects
+  const inScope = projects
     .map(normalizeProjectRecord)
     .filter((p) => (!round || p.round === round) && isEligibleForEvaluation(p.evalStatus));
 
-  if (eligible.length === 0) {
+  if (inScope.length === 0) {
     throw new Error('មិនមានគម្រោងដែលមានស្ថានភាព "វាយតម្លៃបាន" សម្រាប់ចាត់តាំងទេ។');
+  }
+
+  const eligible = inScope.filter((p) => !isScoredProject(p));
+  if (eligible.length === 0) {
+    throw new Error('គម្រោងទាំងអស់មានពិន្ទុរួចហើយ ដូច្នេះមិនមានគណៈកម្មការណាត្រូវផ្លាស់ប្តូរទេ។');
   }
 
   if (selectedEvaluators.length < 2) {
@@ -128,6 +138,14 @@ export function computeAutoAssignments(projects = [], selectedEvaluators = [], r
     slot1Load.set(ev.id, 0);
     slot2Load.set(ev.id, 0);
   });
+  // Committees kept on scored projects still count towards each evaluator's workload
+  for (const p of inScope.filter(isScoredProject)) {
+    [[p.evaluator1Id, slot1Load], [p.evaluator2Id, slot2Load]].forEach(([id, slotLoad]) => {
+      if (!totalLoad.has(id)) return;
+      totalLoad.set(id, totalLoad.get(id) + 1);
+      slotLoad.set(id, slotLoad.get(id) + 1);
+    });
+  }
 
   const assignedProjects = ordered.map((proj) => {
     // Pick Evaluator 1: not mentor, lowest totalLoad, tie-break by slot1Load
@@ -185,8 +203,9 @@ const SUPPORT_FIELDS = ['supportCommitteeId', 'supportCommitteeName', 'updatedAt
 
 /**
  * Run Auto-Assign and persist all updated projects in a single batch write.
+ * `confirmPlan({ assign, replace, skipped })` must approve first; returns null when it does not.
  */
-export async function runAutoAssignEvaluators(selectedEvaluatorIds = [], round = '', actor) {
+export async function runAutoAssignEvaluators(selectedEvaluatorIds = [], round = '', actor, { confirmPlan } = {}) {
   if (!canManageCommittee(actor)) {
     throw new Error('មានតែប្រធាន និងអនុប្រធានប៉ុណ្ណោះដែលអាចចាត់តាំងគណៈកម្មការបាន។');
   }
@@ -199,7 +218,22 @@ export async function runAutoAssignEvaluators(selectedEvaluatorIds = [], round =
   const idSet = new Set(selectedEvaluatorIds);
   const selectedEvaluators = allUsers.filter((u) => idSet.has(u.id));
 
-  const updatedProjects = computeAutoAssignments(allProjects, selectedEvaluators, round);
+  const planned = computeAutoAssignments(allProjects, selectedEvaluators, round);
+  const plannedIds = new Set(planned.map((p) => p.id));
+  const inScope = allProjects
+    .map(normalizeProjectRecord)
+    .filter((p) => (!round || p.round === round) && isEligibleForEvaluation(p.evalStatus));
+  const approved = confirmPlan && (await confirmPlan({
+    assign: planned.length,
+    replace: inScope.filter((p) => plannedIds.has(p.id) && (p.evaluator1Id || p.evaluator2Id)).length,
+    skipped: inScope.filter(isScoredProject).length,
+  }));
+  if (!approved) return null;
+
+  // Read again: a score may have arrived while the question was open
+  const updatedProjects = computeAutoAssignments(
+    await dbAdapter.getCollection('projects', true), selectedEvaluators, round
+  );
   await dbAdapter.mergeCollectionBatch(
     'projects',
     pickProjectFields(updatedProjects, ['evaluator1Id', 'evaluator1Name', 'evaluator2Id', 'evaluator2Name', 'updatedAt'])

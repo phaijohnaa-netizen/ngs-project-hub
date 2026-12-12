@@ -463,6 +463,13 @@ export async function resetUserPassword(userId, newPassword, actor) {
   return dbAdapter.saveDoc('users', target);
 }
 
+/** Projects that still point at this user: as mentor, evaluator or support committee. */
+export function findUserReferences(userId, projects = []) {
+  return projects.filter((p) =>
+    [p.mentorId, p.evaluator1Id, p.evaluator2Id, p.supportCommitteeId].includes(userId)
+  );
+}
+
 export async function deleteUser(userId, actor, { confirmBackup } = {}) {
   if (!canManageUsers(actor)) {
     throw new Error('គ្មានសិទ្ធិលុបគណនីទេ។');
@@ -474,6 +481,15 @@ export async function deleteUser(userId, actor, { confirmBackup } = {}) {
   const target = users.find((u) => u.id === userId);
   if (target && (target.role === 'system_admin' || target.email === SYSTEM_OWNER_EMAIL)) {
     throw new Error('មិនអាចលុបគណនីអ្នកគ្រប់គ្រងប្រព័ន្ធ (system_admin) បានទេ។');
+  }
+  // Checked on the server's own copy, so a stale or offline cache can never allow the delete
+  const used = findUserReferences(userId, await dbAdapter.getCollectionFromServer('projects'));
+  if (used.length > 0) {
+    const codes = used.slice(0, 5).map((p) => p.code || p.id).join(', ');
+    throw new Error(
+      `មិនអាចលុបគណនីនេះបានទេ ព្រោះនៅជាប់ក្នុង ${used.length} គម្រោង (${codes}${used.length > 5 ? ', …' : ''}) ` +
+        'ជាគ្រូដឹកនាំ ឬគណៈកម្មការ។ សូមប្តូរអ្នកទទួលខុសត្រូវជាមុនសិន។'
+    );
   }
   await requireFullBackup(actor, confirmBackup);
   return dbAdapter.deleteDoc('users', userId);
