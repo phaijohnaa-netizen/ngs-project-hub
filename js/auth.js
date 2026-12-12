@@ -81,7 +81,13 @@ export function setCurrentUser(user) {
   delete safeUser.passcode;
   const serialized = JSON.stringify(safeUser);
   sessionStorage.setItem(SESSION_KEY, serialized);
-  localStorage.setItem(SESSION_KEY, serialized);
+  try {
+    localStorage.setItem(SESSION_KEY, serialized);
+  } catch (err) {
+    // Storage full: stay signed in for this tab only, and drop any older session
+    console.warn('Session kept for this tab only:', err);
+    localStorage.removeItem(SESSION_KEY);
+  }
 }
 
 const PROFILE_NOT_FOUND_MESSAGE = 'រកមិនឃើញគណនីនេះក្នុងប្រព័ន្ធ (ngs_users) ទេ។ សូមទាក់ទងអ្នកគ្រប់គ្រងប្រព័ន្ធ។';

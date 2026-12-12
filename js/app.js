@@ -171,6 +171,7 @@ const state = {
   // 3-Layer Zero Data-Loss & Backup state
   dirtyKeys: new Set(),
   pendingRestoreBackup: null,
+  importInFlight: false,
   activeProjectDraftKey: null,
   activeProjectOriginal: null,
   activeProjectFormBase: null, // form values as first shown; only later changes are saved
@@ -213,6 +214,12 @@ function showToast(message, type = 'info') {
   el.textContent = message;
   container.appendChild(el);
   setTimeout(() => el.remove(), 3800);
+}
+
+function storeReportSettings(settings) {
+  return saveReportSettings(settings, () =>
+    showToast('មិនអាចរក្សាទុកការកំណត់របាយការណ៍ក្នុង Browser បានទេ (ទំហំផ្ទុកពេញ) — ការកំណត់ប្រើបានតែពេលនេះ។', 'warning')
+  );
 }
 
 function formatSyncTime(dateInput = new Date()) {
@@ -288,6 +295,14 @@ function renderDraftStatusBanner(elId, message, styleClass = 'draft-saved', onDi
   if (onDiscard) {
     el.querySelector('.discard-draft-btn')?.addEventListener('click', onDiscard);
   }
+}
+
+function renderDraftFailedBanner(elId) {
+  renderDraftStatusBanner(
+    elId,
+    '⚠️ មិនអាចរក្សាទុកព្រាងស្វ័យប្រវត្តិបានទេ (ទំហំផ្ទុកក្នុង Browser ពេញ ឬត្រូវបានបិទ) — សូមចុច "រក្សាទុក (Save)" មុនបិទ',
+    'draft-recovered'
+  );
 }
 
 function openModal(id) {
@@ -427,6 +442,7 @@ function syncBackupRestoreVisibility(user = state.user) {
 
 async function enterApp(user) {
   state.user = user;
+  draftManager.setOwner(user.id);
   $('login-screen').classList.add('hidden');
   $('app-shell').classList.remove('hidden');
 
@@ -500,6 +516,14 @@ async function loadAllData(forceRefresh = false) {
 
 // ==================== NAVIGATION & COLLAPSIBLE SIDEBAR ====================
 const SIDEBAR_PREF_KEY = 'ngs_hub_sidebar_collapsed_v1';
+
+function saveSidebarPref(collapsed) {
+  try {
+    localStorage.setItem(SIDEBAR_PREF_KEY, String(collapsed));
+  } catch {
+    // only a display preference
+  }
+}
 const MOBILE_BREAKPOINT = 900;
 
 function isMobileViewport() {
@@ -542,7 +566,7 @@ function toggleSidebar() {
     const shell = $('app-shell');
     const nextCollapsed = !shell.classList.contains('sidebar-collapsed');
     shell.classList.toggle('sidebar-collapsed', nextCollapsed);
-    localStorage.setItem(SIDEBAR_PREF_KEY, String(nextCollapsed));
+    saveSidebarPref(nextCollapsed);
     updateSidebarAria();
   }
 }
@@ -552,7 +576,7 @@ function collapseSidebar() {
     closeMobileSidebar();
   } else {
     $('app-shell').classList.add('sidebar-collapsed');
-    localStorage.setItem(SIDEBAR_PREF_KEY, 'true');
+    saveSidebarPref(true);
     updateSidebarAria();
   }
 }
@@ -1122,6 +1146,8 @@ function scheduleProjectDraftSave() {
         `💾 បានរក្សាទុកព្រាងស្វ័យប្រវត្តិក្នុងម៉ាស៊ីន (Auto-Draft ${formatSyncTime(saved.updatedAt)})`,
         'draft-saved'
       );
+    } else {
+      renderDraftFailedBanner('project-draft-status');
     }
   }, 1000);
 }
@@ -1412,7 +1438,7 @@ function renderImportPreview(preview) {
   const problem = getImportPermissionProblem(preview, state.user);
   $('import-permission-warning').textContent = problem;
   $('import-permission-warning').classList.toggle('hidden', !problem);
-  $('confirm-import-btn').disabled = Boolean(problem);
+  $('confirm-import-btn').disabled = Boolean(problem) || state.importInFlight;
 
   const warnBox = $('import-duplicate-warning');
   if (preview.stats.duplicateRowsCount > 0) {
@@ -2037,6 +2063,8 @@ function scheduleScoringDraftSave() {
         `💾 បានរក្សាទុកព្រាងពិន្ទុស្វ័យប្រវត្តិ (Auto-Draft ${formatSyncTime(saved.updatedAt)})`,
         'draft-saved'
       );
+    } else {
+      renderDraftFailedBanner('scoring-draft-status');
     }
   }, 1000);
 }
@@ -2457,7 +2485,6 @@ function bindEvents() {
       const saved = await saveProject(payload, state.user, state.settings, { base: state.activeProjectFormBase });
       clearTimeout(state.projectDraftTimer);
       if (state.activeProjectDraftKey) draftManager.clearDraft(state.activeProjectDraftKey);
-      draftManager.clearDraft('project_new');
       state.dirtyKeys.delete('project');
       closeModal('project-modal');
       await loadAllData(false);
@@ -2716,8 +2743,17 @@ function bindEvents() {
     $('import-preview-area').classList.add('hidden');
   });
 
+  // While an import is being written, it cannot be submitted again, cancelled or replaced
+  const setImportBusy = (busy) => {
+    state.importInFlight = busy;
+    ['confirm-import-btn', 'cancel-import-btn', 'excel-file-input', 'import-sheet', 'import-campus'].forEach((id) => {
+      $(id).disabled = busy;
+    });
+  };
+
   $('confirm-import-btn').addEventListener('click', async () => {
-    if (!state.importPreview) return;
+    if (!state.importPreview || state.importInFlight) return;
+    setImportBusy(true);
     try {
       const skipDuplicates = $('import-skip-duplicates').checked;
       const res = await commitExcelImport(state.importPreview, { skipDuplicates, user: state.user });
@@ -2749,6 +2785,8 @@ function bindEvents() {
       switchView('projects');
     } catch (err) {
       showToast(err.message, 'danger');
+    } finally {
+      setImportBusy(false);
     }
   });
 
@@ -3014,7 +3052,7 @@ function bindEvents() {
     if ($('rep-date-picker')) $('rep-date-picker').value = kh.isoDate;
     if ($('rep-lunar-date')) $('rep-lunar-date').value = kh.lunarDate;
     if ($('rep-solar-date')) $('rep-solar-date').value = kh.solarDate;
-    state.reportSettings = saveReportSettings({
+    state.reportSettings = storeReportSettings({
       ...state.reportSettings,
       printDate: kh.isoDate,
       lunarDate: kh.lunarDate,
@@ -3034,7 +3072,7 @@ function bindEvents() {
     const el = $(id);
     if (!el) return;
     const onUpdate = () => {
-      state.reportSettings = saveReportSettings({
+      state.reportSettings = storeReportSettings({
         campus: $('rep-campus').value,
         round: $('rep-round').value,
         projectType: $('rep-project-type').value,
@@ -3435,6 +3473,8 @@ function scheduleMentorReportDraftSave() {
         `💾 បានរក្សាទុកព្រាងរបាយការណ៍ស្វ័យប្រវត្តិ (Auto-Draft ${formatSyncTime(saved.updatedAt)})`,
         'draft-saved'
       );
+    } else {
+      renderDraftFailedBanner('mentor-report-draft-status');
     }
   }, 1000);
 }

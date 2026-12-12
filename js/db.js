@@ -652,6 +652,16 @@ export function generateId(prefix = 'id') {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+/** Offline-mode write: this is the only copy, so a failed write must reach the user as a clear error. */
+function writeLocalData(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (err) {
+    console.error('Local storage write failed:', key, err);
+    throw new Error('មិនអាចរក្សាទុកបានទេ ព្រោះទំហំផ្ទុកក្នុង Browser ពេញ ឬត្រូវបានបិទ។ ទិន្នន័យខ្លះប្រហែលបានរក្សាទុកហើយ — សូមទាញយក Backup រួចពិនិត្យឡើងវិញ។');
+  }
+}
+
 function readCloudLocalCache(name) {
   try {
     const raw = localStorage.getItem(CLOUD_CACHE_KEYS[name]);
@@ -666,8 +676,14 @@ function writeCloudLocalCache(name, data) {
     // A legacy stored passcode is never copied to the browser disk (the server record is not changed)
     const copy = name === 'users' ? data.map(({ passcode, ...user }) => user) : data;
     localStorage.setItem(CLOUD_CACHE_KEYS[name], JSON.stringify(copy));
-  } catch {
-    // ignore quota errors
+  } catch (err) {
+    // An outdated cache must not be served next time: drop it so the next load reads the server
+    console.warn('Cloud cache not written:', name, err);
+    try {
+      localStorage.removeItem(CLOUD_CACHE_KEYS[name]);
+    } catch {
+      // storage unavailable
+    }
   }
 }
 
@@ -830,7 +846,7 @@ export const dbAdapter = {
       const idx = list.findIndex((item) => item.id === record.id);
       if (idx >= 0) list[idx] = record;
       else list.push(record);
-      localStorage.setItem(STORAGE_KEYS[collectionName], JSON.stringify(list));
+      writeLocalData(STORAGE_KEYS[collectionName], list);
       memoryCache[collectionName] = list;
       return structuredClone(record);
     }
@@ -885,7 +901,7 @@ export const dbAdapter = {
       const idx = list.findIndex((i) => i.id === docId);
       if (idx < 0) throw new Error('រកមិនឃើញឯកសារទេ។');
       list[idx] = { ...list[idx], ...fields, id: docId };
-      localStorage.setItem(STORAGE_KEYS[collectionName], JSON.stringify(list));
+      writeLocalData(STORAGE_KEYS[collectionName], list);
       memoryCache[collectionName] = list;
       return structuredClone(list[idx]);
     }
@@ -921,7 +937,7 @@ export const dbAdapter = {
         byId.set(rec.id, rec);
       }
       const nextList = Array.from(byId.values());
-      localStorage.setItem(STORAGE_KEYS[collectionName], JSON.stringify(nextList));
+      writeLocalData(STORAGE_KEYS[collectionName], nextList);
       memoryCache[collectionName] = nextList;
       return structuredClone(nextList);
     }
@@ -947,7 +963,7 @@ export const dbAdapter = {
     const list = await this.getCollection(collectionName);
     const byId = new Map(patches.map((p) => [p.id, p]));
     const next = list.map((item) => (byId.has(item.id) ? { ...item, ...byId.get(item.id) } : item));
-    localStorage.setItem(STORAGE_KEYS[collectionName], JSON.stringify(next));
+    writeLocalData(STORAGE_KEYS[collectionName], next);
     memoryCache[collectionName] = next;
     return structuredClone(next);
   },
@@ -956,7 +972,7 @@ export const dbAdapter = {
     if (isUsingDemoMode()) {
       const list = await this.getCollection(collectionName);
       const filtered = list.filter((item) => item.id !== docId);
-      localStorage.setItem(STORAGE_KEYS[collectionName], JSON.stringify(filtered));
+      writeLocalData(STORAGE_KEYS[collectionName], filtered);
       memoryCache[collectionName] = filtered;
       return true;
     }
@@ -1029,7 +1045,7 @@ export const dbAdapter = {
     };
 
     if (isUsingDemoMode()) {
-      localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(record));
+      writeLocalData(STORAGE_KEYS.settings, record);
       memoryCache.settings = record;
       return structuredClone(record);
     }
@@ -1057,37 +1073,55 @@ export const dbAdapter = {
 // ==================== LAYER 1: LOCAL DRAFT AUTO-SAVE MANAGER ====================
 const DRAFT_PREFIX = 'ngs_hub_draft_v1_';
 
+let draftOwnerId = '';
+
+const draftStorageKey = (key) => `${DRAFT_PREFIX}${draftOwnerId ? `u_${draftOwnerId}__` : ''}${key}`;
+
+function readDraft(storageKey) {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export const draftManager = {
+  /** Drafts are kept per signed-in user. */
+  setOwner(userId) {
+    draftOwnerId = userId || '';
+  },
+
+  /** Returns null when the draft could not be stored. */
   saveDraft(key, data) {
     if (!key) return null;
     const envelope = {
       key,
+      userId: draftOwnerId,
       data,
       updatedAt: new Date().toISOString(),
     };
     try {
-      localStorage.setItem(`${DRAFT_PREFIX}${key}`, JSON.stringify(envelope));
-    } catch {
-      // ignore storage quota errors
+      localStorage.setItem(draftStorageKey(key), JSON.stringify(envelope));
+    } catch (err) {
+      console.warn('Draft not saved:', key, err);
+      return null;
     }
     return envelope;
   },
 
+  /** Falls back to a draft saved before drafts were per user (it records no owner). */
   loadDraft(key) {
     if (!key) return null;
-    try {
-      const raw = localStorage.getItem(`${DRAFT_PREFIX}${key}`);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' ? parsed : null;
-    } catch {
-      return null;
-    }
+    return readDraft(draftStorageKey(key)) || readDraft(`${DRAFT_PREFIX}${key}`);
   },
 
   clearDraft(key) {
     if (!key) return;
     try {
+      localStorage.removeItem(draftStorageKey(key));
       localStorage.removeItem(`${DRAFT_PREFIX}${key}`);
     } catch {
       // ignore

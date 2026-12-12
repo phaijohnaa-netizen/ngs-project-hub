@@ -56,9 +56,15 @@ export function loadReportSettings() {
   }
 }
 
-export function saveReportSettings(settings) {
+/** The settings still apply for this session when they cannot be stored; onError reports that. */
+export function saveReportSettings(settings, onError) {
   const merged = { ...DEFAULT_REPORT_SETTINGS, ...settings };
-  localStorage.setItem(REPORT_SETTINGS_KEY, JSON.stringify(merged));
+  try {
+    localStorage.setItem(REPORT_SETTINGS_KEY, JSON.stringify(merged));
+  } catch (err) {
+    console.warn('Report settings not saved:', err);
+    onError?.(err);
+  }
   return merged;
 }
 
