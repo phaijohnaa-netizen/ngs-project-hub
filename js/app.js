@@ -96,6 +96,7 @@ import {
   normalizeProjectRecord,
   previewDataCleanup,
   saveProject,
+  stableStringify,
   updateProjectEvalStatus,
   updateProjectEvaluation,
   updateProjectReportLink,
@@ -170,6 +171,8 @@ const state = {
   pendingRestoreBackup: null,
   activeProjectDraftKey: null,
   activeProjectOriginal: null,
+  activeProjectFormBase: null, // form values as first shown; only later changes are saved
+  activeScoringBase: '',
   activeScoringDraftKey: null,
   activeMentorReportDraftKey: null,
   projectDraftTimer: null,
@@ -873,24 +876,24 @@ function renderProjectsView() {
         : `<span class="badge badge-warning">មិនទាន់ពេញលេញ</span>`;
 
       const evalControl = allowEvalStatusEdit
-        ? `<select class="input-control inline-select proj-eval-status-select" data-id="${p.id}">
+        ? `<select class="input-control inline-select proj-eval-status-select" data-id="${escapeHtml(p.id)}">
             ${EVAL_STATUSES.map(
               (st) => `<option value="${escapeHtml(st)}" ${p.evalStatus === st ? 'selected' : ''}>${escapeHtml(st)}</option>`
             ).join('')}
           </select>
-          <button type="button" class="btn btn-sm ${p.penalty === QUICK_PENALTY ? 'btn-danger' : 'btn-outline'}" data-action="toggle-penalty" data-id="${p.id}" aria-pressed="${p.penalty === QUICK_PENALTY}" title="បើក / បិទ ការដក ២០ ពិន្ទុ">ដក២០ពិន្ទុ</button>
+          <button type="button" class="btn btn-sm ${p.penalty === QUICK_PENALTY ? 'btn-danger' : 'btn-outline'}" data-action="toggle-penalty" data-id="${escapeHtml(p.id)}" aria-pressed="${p.penalty === QUICK_PENALTY}" title="បើក / បិទ ការដក ២០ ពិន្ទុ">ដក២០ពិន្ទុ</button>
           ${p.penalty && p.penalty !== QUICK_PENALTY ? renderPenaltyBadge(p) : ''}`
         : `<span class="badge ${getEvalStatusBadgeClass(p.evalStatus)}">${escapeHtml(p.evalStatus)}</span>${renderPenaltyBadge(p)}`;
 
       const driveLink = renderDriveLink(p);
       const driveCell = driveLink
-        ? `<div class="action-btns">${driveLink}${canEdit ? `<button type="button" class="btn btn-ghost btn-sm" data-action="edit-drive-link" data-id="${p.id}" title="កែតំណភ្ជាប់">✏️</button>` : ''}</div>`
+        ? `<div class="action-btns">${driveLink}${canEdit ? `<button type="button" class="btn btn-ghost btn-sm" data-action="edit-drive-link" data-id="${escapeHtml(p.id)}" title="កែតំណភ្ជាប់">✏️</button>` : ''}</div>`
         : canEdit
-        ? `<button type="button" class="btn btn-outline btn-sm" data-action="edit-drive-link" data-id="${p.id}">+ ដាក់តំណភ្ជាប់</button>`
+        ? `<button type="button" class="btn btn-outline btn-sm" data-action="edit-drive-link" data-id="${escapeHtml(p.id)}">+ ដាក់តំណភ្ជាប់</button>`
         : '<span class="text-muted small">មិនទាន់មានតំណភ្ជាប់</span>';
 
       const selectCell = canBulk
-        ? `<td style="text-align:center;"><input type="checkbox" class="proj-row-checkbox" data-id="${p.id}" ${state.selectedProjectIds.has(p.id) ? 'checked' : ''} /></td>`
+        ? `<td style="text-align:center;"><input type="checkbox" class="proj-row-checkbox" data-id="${escapeHtml(p.id)}" ${state.selectedProjectIds.has(p.id) ? 'checked' : ''} /></td>`
         : '';
 
       return `
@@ -929,9 +932,9 @@ function renderProjectsView() {
           </td>
           <td>
             <div class="action-btns">
-              <button class="btn btn-ghost btn-sm" data-action="view-project" data-id="${p.id}" title="មើលលម្អិត">👁</button>
-              ${canEdit ? `<button class="btn btn-ghost btn-sm" data-action="edit-project" data-id="${p.id}" title="កែប្រែ">✏️</button>` : ''}
-              ${canDel ? `<button class="btn btn-ghost btn-sm text-danger" data-action="delete-project" data-id="${p.id}" title="លុប">🗑</button>` : ''}
+              <button class="btn btn-ghost btn-sm" data-action="view-project" data-id="${escapeHtml(p.id)}" title="មើលលម្អិត">👁</button>
+              ${canEdit ? `<button class="btn btn-ghost btn-sm" data-action="edit-project" data-id="${escapeHtml(p.id)}" title="កែប្រែ">✏️</button>` : ''}
+              ${canDel ? `<button class="btn btn-ghost btn-sm text-danger" data-action="delete-project" data-id="${escapeHtml(p.id)}" title="លុប">🗑</button>` : ''}
             </div>
           </td>
         </tr>
@@ -942,6 +945,22 @@ function renderProjectsView() {
 }
 
 // ==================== PROJECT FORM MODAL ====================
+let openRequestId = 0; // only the newest click opens a form
+
+/** Read one project from the server before an edit form opens, so it never starts from an old copy. */
+async function openWithLatestProject(id, open) {
+  const requestId = ++openRequestId;
+  try {
+    const doc = await dbAdapter.getDocFresh('projects', id);
+    if (!doc) throw new Error('រកមិនឃើញគម្រោងទេ។ សូមចុច Refresh។');
+    if (requestId !== openRequestId) return;
+    const rank = state.allProjects.find((p) => p.id === id)?.rank ?? null;
+    open({ ...recalculateProjectScoreFields(doc), rank });
+  } catch (err) {
+    showToast(err.message || 'មិនអាចទាញទិន្នន័យគម្រោងបានទេ', 'danger');
+  }
+}
+
 function createStudentRowHtml(student = {}, idx = 0) {
   return `
     <div class="student-row-card" data-student-row>
@@ -1057,12 +1076,32 @@ function applyProjectFormValues(source) {
   refreshStudentRowLabelsAndPreview();
 }
 
+/**
+ * What a saved draft should put back into the form: only the fields the user had edited, on top of the
+ * latest values. Returns null when there is nothing to restore, false when an old draft is out of date.
+ */
+function draftValuesToRestore(envelope, project, formBase) {
+  const { __base: draftBase, ...draft } = envelope.data;
+  if (!project) return draft;
+  if (!draftBase) {
+    // Drafts saved before this version hold the whole form, so trust them only if nothing changed since
+    return String(envelope.updatedAt) > String(project.updatedAt || '') ? draft : false;
+  }
+  const edited = Object.entries(draft).filter(
+    ([key, value]) => stableStringify(value) !== stableStringify(draftBase[key])
+  );
+  return edited.length ? { ...formBase, ...Object.fromEntries(edited) } : null;
+}
+
 function scheduleProjectDraftSave() {
   if (!state.activeProjectDraftKey) return;
   markUnsavedChanges(true, 'project');
   clearTimeout(state.projectDraftTimer);
   state.projectDraftTimer = setTimeout(() => {
-    const saved = draftManager.saveDraft(state.activeProjectDraftKey, collectProjectFormDraft());
+    const saved = draftManager.saveDraft(state.activeProjectDraftKey, {
+      ...collectProjectFormDraft(),
+      __base: state.activeProjectFormBase,
+    });
     if (saved) {
       renderDraftStatusBanner(
         'project-draft-status',
@@ -1091,7 +1130,7 @@ function openProjectModal(project = null, skipDraftCheck = false) {
     const mentorOpts = state.users
       .map(
         (u) =>
-          `<option value="${u.id}">${escapeHtml(u.nameKm)} (${escapeHtml(u.nameEn)}) — ${escapeHtml(u.campus)}</option>`
+          `<option value="${escapeHtml(u.id)}">${escapeHtml(u.nameKm)} (${escapeHtml(u.nameEn)}) — ${escapeHtml(u.campus)}</option>`
       )
       .join('');
     $('proj-mentor-select').innerHTML = `<option value="">-- ជ្រើសរើសដើម្បីបំពេញស្វ័យប្រវត្តិ --</option>${mentorOpts}`;
@@ -1136,12 +1175,22 @@ function openProjectModal(project = null, skipDraftCheck = false) {
   const students = project?.students?.length ? project.students : [{}];
   $('students-container').innerHTML = students.map((st, idx) => createStudentRowHtml(st, idx)).join('');
   refreshStudentRowLabelsAndPreview();
+  state.activeProjectFormBase = isEdit ? collectProjectFormDraft() : null;
 
   // Layer 1: Automatic Draft Recovery if browser closed unexpectedly
   if (!skipDraftCheck) {
     const existingDraft = draftManager.loadDraft(state.activeProjectDraftKey);
-    if (existingDraft?.data) {
-      applyProjectFormValues(existingDraft.data);
+    const restored = existingDraft?.data
+      ? draftValuesToRestore(existingDraft, project, state.activeProjectFormBase)
+      : null;
+    if (restored === false) {
+      renderDraftStatusBanner(
+        'project-draft-status',
+        'ℹ️ មិនបានស្តារព្រាងចាស់ទេ ព្រោះគម្រោងនេះត្រូវបានកែប្រែបន្ទាប់ពីព្រាងនោះ។',
+        'draft-saved'
+      );
+    } else if (restored) {
+      applyProjectFormValues(restored);
       markUnsavedChanges(true, 'project');
       renderDraftStatusBanner(
         'project-draft-status',
@@ -1267,9 +1316,9 @@ function renderUsersView() {
             ${
               canEdit
                 ? `<div class="action-btns">
-                    <button class="btn btn-ghost btn-sm" data-action="edit-user" data-id="${u.id}" title="កែប្រែ">✏️</button>
-                    ${isUsingDemoMode() ? `<button class="btn btn-ghost btn-sm" data-action="reset-pass" data-id="${u.id}" title="កំណត់ពាក្យសម្ងាត់ឡើងវិញ">🔑</button>` : ''}
-                    ${canDeleteTarget ? `<button class="btn btn-ghost btn-sm text-danger" data-action="delete-user" data-id="${u.id}" title="លុប">🗑</button>` : ''}
+                    <button class="btn btn-ghost btn-sm" data-action="edit-user" data-id="${escapeHtml(u.id)}" title="កែប្រែ">✏️</button>
+                    ${isUsingDemoMode() ? `<button class="btn btn-ghost btn-sm" data-action="reset-pass" data-id="${escapeHtml(u.id)}" title="កំណត់ពាក្យសម្ងាត់ឡើងវិញ">🔑</button>` : ''}
+                    ${canDeleteTarget ? `<button class="btn btn-ghost btn-sm text-danger" data-action="delete-user" data-id="${escapeHtml(u.id)}" title="លុប">🗑</button>` : ''}
                   </div>`
                 : '<span class="text-muted small">Read-Only</span>'
             }
@@ -1497,7 +1546,7 @@ function renderEvaluatorCommitteeTab(round) {
     .map(
       (u) => `
       <label class="pool-chip">
-        <input type="checkbox" class="eval-pool-checkbox" value="${u.id}" ${state.selectedEvaluatorIds.has(u.id) ? 'checked' : ''} />
+        <input type="checkbox" class="eval-pool-checkbox" value="${escapeHtml(u.id)}" ${state.selectedEvaluatorIds.has(u.id) ? 'checked' : ''} />
         <div>
           <strong>${escapeHtml(u.nameKm)}</strong>
           <span class="pool-chip-meta">${escapeHtml(u.campus || '-')} • ${escapeHtml(u.subjectKm || '-')} • ${escapeHtml(ROLES[u.role]?.labelKm || u.role)}</span>
@@ -1520,12 +1569,12 @@ function renderEvaluatorCommitteeTab(round) {
         const buildEvalSelect = (slot, currentId, allowedList) => {
           if (!eligible) return `<span class="text-muted small">មិនទាន់អនុម័ត</span>`;
           return `
-            <select class="input-control inline-select manual-eval-select" data-id="${p.id}" data-slot="${slot}">
+            <select class="input-control inline-select manual-eval-select" data-id="${escapeHtml(p.id)}" data-slot="${slot}">
               <option value="">-- ជ្រើសរើស គ.ក ទី${slot === 1 ? '១' : '២'} --</option>
               ${allowedList
                 .map(
                   (ev) =>
-                    `<option value="${ev.id}" ${currentId === ev.id ? 'selected' : ''}>${escapeHtml(ev.nameKm)} (${escapeHtml(ev.subjectKm || '-')})</option>`
+                    `<option value="${escapeHtml(ev.id)}" ${currentId === ev.id ? 'selected' : ''}>${escapeHtml(ev.nameKm)} (${escapeHtml(ev.subjectKm || '-')})</option>`
                 )
                 .join('')}
             </select>`;
@@ -1542,7 +1591,7 @@ function renderEvaluatorCommitteeTab(round) {
               <div class="topic-en">${escapeHtml(p.topicEn || '')}</div>
             </td>
             <td>
-              <select class="input-control inline-select committee-eval-status-select" data-id="${p.id}">
+              <select class="input-control inline-select committee-eval-status-select" data-id="${escapeHtml(p.id)}">
                 ${EVAL_STATUSES.map(
                   (st) => `<option value="${escapeHtml(st)}" ${p.evalStatus === st ? 'selected' : ''}>${escapeHtml(st)}</option>`
                 ).join('')}
@@ -1589,7 +1638,7 @@ function renderSupportCommitteeTab(round) {
     .map(
       (u) => `
       <label class="pool-chip">
-        <input type="checkbox" class="support-pool-checkbox" value="${u.id}" ${state.selectedSupportIds.has(u.id) ? 'checked' : ''} />
+        <input type="checkbox" class="support-pool-checkbox" value="${escapeHtml(u.id)}" ${state.selectedSupportIds.has(u.id) ? 'checked' : ''} />
         <div>
           <strong>${escapeHtml(u.nameKm)}</strong>
           <span class="pool-chip-meta">${escapeHtml(u.campus || '-')} • ${escapeHtml(u.subjectKm || '-')}</span>
@@ -1620,7 +1669,7 @@ function renderSupportCommitteeTab(round) {
                 .filter((u) => !isOwnSupportProject(m, u))
                 .map(
                   (u) =>
-                    `<option value="${u.id}" ${m.supportCommitteeId === u.id ? 'selected' : ''}>${escapeHtml(u.nameKm)} (${escapeHtml(u.subjectKm || '-')})</option>`
+                    `<option value="${escapeHtml(u.id)}" ${m.supportCommitteeId === u.id ? 'selected' : ''}>${escapeHtml(u.nameKm)} (${escapeHtml(u.subjectKm || '-')})</option>`
                 )
                 .join('')}
             </select>
@@ -1722,7 +1771,7 @@ function renderScoringView() {
       const slotBadge = userSlot ? `<div class="topic-en">អ្នកជា គ.ក ទី${userSlot === 1 ? '១' : '២'}</div>` : '';
 
       return `
-        <tr${allowedScore ? ` data-open-scoring="${p.id}" style="cursor:pointer;" title="ចុចដើម្បីដាក់ពិន្ទុ"` : ''}>
+        <tr${allowedScore ? ` data-open-scoring="${escapeHtml(p.id)}" style="cursor:pointer;" title="ចុចដើម្បីដាក់ពិន្ទុ"` : ''}>
           <td>${rankHtml}</td>
           <td><span class="code-chip">${escapeHtml(p.code)}</span></td>
           <td>${escapeHtml(p.subjectKm)}</td>
@@ -1746,7 +1795,7 @@ function renderScoringView() {
           <td>
             ${
               allowedScore
-                ? `<button class="btn btn-primary btn-sm" data-action="open-scoring" data-id="${p.id}">ដាក់ពិន្ទុ</button>${slotBadge}`
+                ? `<button class="btn btn-primary btn-sm" data-action="open-scoring" data-id="${escapeHtml(p.id)}">ដាក់ពិន្ទុ</button>${slotBadge}`
                 : `<span class="text-muted small">គ្រូដឹកនាំខ្លួនឯង</span>`
             }
           </td>
@@ -1958,6 +2007,7 @@ function scheduleScoringDraftSave() {
   clearTimeout(state.scoringDraftTimer);
   state.scoringDraftTimer = setTimeout(() => {
     const saved = draftManager.saveDraft(state.activeScoringDraftKey, {
+      base: state.activeScoringBase,
       score: $('score-input-value').value,
       comment: $('score-comment-input').value,
       ...(activeThreePart ? { evalForm: collectEvalFormPayload() } : { rubric: collectScoringRubricPayload() }),
@@ -2042,8 +2092,22 @@ function openScoringModal(project) {
     let formItems = savedForm?.items || {};
     let interviewDate = savedForm?.interviewDate || '';
 
+    // What is saved on the server for this slot; a draft belongs to exactly one such state
+    state.activeScoringBase = stableStringify([scoreVal, commentVal, savedRubric ?? null, savedForm ?? null]);
+
     if (!skipDraft) {
-      const existingDraft = draftManager.loadDraft(state.activeScoringDraftKey);
+      let existingDraft = draftManager.loadDraft(state.activeScoringDraftKey);
+      const outdated = existingDraft?.data && (existingDraft.data.base !== undefined
+        ? existingDraft.data.base !== state.activeScoringBase
+        : String(existingDraft.updatedAt) <= String(project.updatedAt || ''));
+      if (outdated) {
+        existingDraft = null;
+        renderDraftStatusBanner(
+          'scoring-draft-status',
+          'ℹ️ មិនបានស្តារព្រាងពិន្ទុចាស់ទេ ព្រោះពិន្ទុត្រូវបានកែប្រែបន្ទាប់ពីព្រាងនោះ។',
+          'draft-saved'
+        );
+      }
       if (existingDraft?.data) {
         if (existingDraft.data.score !== undefined) scoreVal = existingDraft.data.score;
         if (existingDraft.data.comment !== undefined) commentVal = existingDraft.data.comment;
@@ -2243,7 +2307,7 @@ function bindEvents() {
     if (!proj) return;
 
     if (action === 'view-project') openProjectDetailModal(proj);
-    if (action === 'edit-drive-link') openDriveLinkModal(proj);
+    if (action === 'edit-drive-link') openWithLatestProject(proj.id, openDriveLinkModal);
     if (action === 'toggle-penalty') {
       const penalty = proj.penalty === QUICK_PENALTY ? 0 : QUICK_PENALTY;
       try {
@@ -2254,7 +2318,7 @@ function bindEvents() {
         showToast(err.message, 'danger');
       }
     }
-    if (action === 'edit-project') openProjectModal(proj);
+    if (action === 'edit-project') openWithLatestProject(proj.id, (latest) => openProjectModal(latest));
     if (action === 'delete-project') {
       if (!confirm(`តើអ្នកពិតជាចង់លុបគម្រោង ${proj.code} មែនទេ?`)) return;
       try {
@@ -2361,7 +2425,7 @@ function bindEvents() {
         students: collectStudentsFromForm(),
       };
 
-      const saved = await saveProject(payload, state.user, state.settings);
+      const saved = await saveProject(payload, state.user, state.settings, { base: state.activeProjectFormBase });
       clearTimeout(state.projectDraftTimer);
       if (state.activeProjectDraftKey) draftManager.clearDraft(state.activeProjectDraftKey);
       draftManager.clearDraft('project_new');
@@ -2801,7 +2865,7 @@ function bindEvents() {
     const row = e.target.closest('tr[data-open-scoring]');
     if (!row || e.target.closest('a')) return;
     const proj = state.allProjects.find((p) => p.id === row.dataset.openScoring);
-    if (proj) openScoringModal(proj);
+    if (proj) openWithLatestProject(proj.id, openScoringModal);
   });
 
   $('score-eval-status').addEventListener('change', (e) => saveScoringEvaluation({ evalStatus: e.target.value }));
@@ -3387,7 +3451,7 @@ function renderMentorReportView() {
     sel.innerHTML = list
       .map(
         (p) =>
-          `<option value="${p.id}">${escapeHtml(p.code)} — ${escapeHtml(p.topicKm || p.topicEn || '-')} (${escapeHtml(p.campus)})</option>`
+          `<option value="${escapeHtml(p.id)}">${escapeHtml(p.code)} — ${escapeHtml(p.topicKm || p.topicEn || '-')} (${escapeHtml(p.campus)})</option>`
       )
       .join('');
     if (prevVal && list.some((p) => p.id === prevVal)) sel.value = prevVal;

@@ -176,6 +176,13 @@ export function computeAutoAssignments(projects = [], selectedEvaluators = [], r
   return assignedProjects;
 }
 
+/** Patches holding only the id and the listed fields, so a write never carries scores or other data. */
+function pickProjectFields(projects, fields) {
+  return projects.map((p) => Object.fromEntries(['id', ...fields].map((key) => [key, p[key]])));
+}
+
+const SUPPORT_FIELDS = ['supportCommitteeId', 'supportCommitteeName', 'updatedAt'];
+
 /**
  * Run Auto-Assign and persist all updated projects in a single batch write.
  */
@@ -185,7 +192,7 @@ export async function runAutoAssignEvaluators(selectedEvaluatorIds = [], round =
   }
 
   const [allProjects, allUsers] = await Promise.all([
-    dbAdapter.getCollection('projects'),
+    dbAdapter.getCollection('projects', true),
     dbAdapter.getCollection('users'),
   ]);
 
@@ -193,7 +200,10 @@ export async function runAutoAssignEvaluators(selectedEvaluatorIds = [], round =
   const selectedEvaluators = allUsers.filter((u) => idSet.has(u.id));
 
   const updatedProjects = computeAutoAssignments(allProjects, selectedEvaluators, round);
-  await dbAdapter.saveCollectionBatch('projects', updatedProjects);
+  await dbAdapter.mergeCollectionBatch(
+    'projects',
+    pickProjectFields(updatedProjects, ['evaluator1Id', 'evaluator1Name', 'evaluator2Id', 'evaluator2Name', 'updatedAt'])
+  );
   return updatedProjects;
 }
 
@@ -205,30 +215,31 @@ export async function manualSwapEvaluator(projectId, slot, evaluatorId, actor) {
     throw new Error('មានតែប្រធាន និងអនុប្រធានប៉ុណ្ណោះដែលអាចកែប្រែគណៈកម្មការបាន។');
   }
 
-  const [allProjects, allUsers] = await Promise.all([
-    dbAdapter.getCollection('projects'),
+  const [freshDoc, allUsers] = await Promise.all([
+    dbAdapter.getDocFresh('projects', projectId),
     dbAdapter.getCollection('users'),
   ]);
 
-  const target = allProjects.map(normalizeProjectRecord).find((p) => p.id === projectId);
-  if (!target) throw new Error('រកមិនឃើញគម្រោងទេ។');
+  if (!freshDoc) throw new Error('រកមិនឃើញគម្រោងទេ។');
+  const target = normalizeProjectRecord(freshDoc);
+  const slotNo = slot === 1 ? 1 : 2;
 
   const evUser = evaluatorId ? allUsers.find((u) => u.id === evaluatorId) : null;
-  const nextEval1Id = slot === 1 ? (evUser?.id || '') : target.evaluator1Id;
-  const nextEval2Id = slot === 2 ? (evUser?.id || '') : target.evaluator2Id;
+  const nextEval1Id = slotNo === 1 ? (evUser?.id || '') : target.evaluator1Id;
+  const nextEval2Id = slotNo === 2 ? (evUser?.id || '') : target.evaluator2Id;
 
   const conflictErr = validateEvaluatorPair(target, nextEval1Id, nextEval2Id);
   if (conflictErr) {
     throw new Error(conflictErr);
   }
 
-  target.evaluator1Id = nextEval1Id;
-  target.evaluator1Name = slot === 1 ? (evUser ? (evUser.nameKm || evUser.nameEn) : '') : target.evaluator1Name;
-  target.evaluator2Id = nextEval2Id;
-  target.evaluator2Name = slot === 2 ? (evUser ? (evUser.nameKm || evUser.nameEn) : '') : target.evaluator2Name;
-  target.updatedAt = new Date().toISOString();
-
-  return dbAdapter.saveDoc('projects', target);
+  const fields = {
+    [`evaluator${slotNo}Id`]: evUser?.id || '',
+    [`evaluator${slotNo}Name`]: evUser ? (evUser.nameKm || evUser.nameEn) : '',
+    updatedAt: new Date().toISOString(),
+  };
+  await dbAdapter.mergeDocFields('projects', projectId, fields);
+  return { ...target, ...fields };
 }
 
 /**
@@ -362,7 +373,7 @@ export async function assignSupportCommittee(mentorRecord, supportUserId, round 
 
   const [users, projects] = await Promise.all([
     dbAdapter.getCollection('users'),
-    dbAdapter.getCollection('projects'),
+    dbAdapter.getCollection('projects', true),
   ]);
   const supUser = supportUserId ? users.find((u) => u.id === supportUserId) : null;
   const supId = supUser?.id || '';
@@ -382,7 +393,7 @@ export async function assignSupportCommittee(mentorRecord, supportUserId, round 
       updatedAt: new Date().toISOString(),
     }));
   if (mentorProjects.length > 0) {
-    await dbAdapter.saveCollectionBatch('projects', mentorProjects);
+    await dbAdapter.mergeCollectionBatch('projects', pickProjectFields(mentorProjects, SUPPORT_FIELDS));
   }
 
   const docId = `sup_${round}_${mentorRecord.mentorId}`;
@@ -596,7 +607,7 @@ export async function autoBalanceSupportCommittee(supportMemberIds = [], round =
   }
 
   const [projects, users] = await Promise.all([
-    dbAdapter.getCollection('projects'),
+    dbAdapter.getCollection('projects', true),
     dbAdapter.getCollection('users'),
   ]);
 
@@ -604,7 +615,7 @@ export async function autoBalanceSupportCommittee(supportMemberIds = [], round =
   const result = computeSubjectPrioritySupportAssignments(projects, members, round);
 
   await Promise.all([
-    dbAdapter.saveCollectionBatch('projects', result.updatedProjects),
+    dbAdapter.mergeCollectionBatch('projects', pickProjectFields(result.updatedProjects, SUPPORT_FIELDS)),
     dbAdapter.saveCollectionBatch('support', result.supportDocs),
   ]);
 

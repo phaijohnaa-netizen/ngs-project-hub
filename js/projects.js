@@ -197,6 +197,8 @@ export function normalizeProjectRecord(p) {
     round,
     module,
     projectType,
+    // Pages build HTML from the students list, so it must always be a list of objects
+    students: Array.isArray(p.students) ? p.students.filter((s) => s && typeof s === 'object') : [],
   };
 }
 
@@ -298,12 +300,64 @@ export async function listProjectsForUser(user, forceRefresh = false) {
   return all;
 }
 
+/** JSON text with sorted object keys, for comparing two values regardless of key order. */
+export function stableStringify(value) {
+  return JSON.stringify(value, (_, v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]]))
+      : v
+  );
+}
+
+/** The fields the project form owns, cleaned the same way for the submitted form and the one it opened with. */
+function pickFormFields(source, fallbackCampus) {
+  const subjectKm = normalizeText(source.subjectKm);
+  const projectType = canonicalProjectType(source.projectType);
+  return {
+    campus: source.campus || fallbackCampus || 'BT',
+    round: normalizeText(source.round) || 'ជុំទី១',
+    module: inferProjectModule(source.module, projectType),
+    evalStatus: normalizeText(source.evalStatus) || 'រង់ចាំពិនិត្យ',
+    code: normalizeText(source.code),
+    subjectKm,
+    subjectEn: normalizeText(source.subjectEn) || getSubjectEn(subjectKm),
+    mentorId: source.mentorId || '',
+    mentorNameKm: normalizeText(source.mentorNameKm),
+    mentorNameEn: normalizeText(source.mentorNameEn),
+    mentorGender: normalizeText(source.mentorGender) || 'ប្រុស',
+    mentorPhone: normalizeText(source.mentorPhone),
+    topicKm: normalizeText(source.topicKm),
+    topicEn: normalizeText(source.topicEn),
+    projectType,
+    students: (source.students || [])
+      .slice(0, 4)
+      .map((s) => ({
+        nameKm: normalizeText(s.nameKm),
+        nameEn: normalizeText(s.nameEn),
+        gender: normalizeText(s.gender) || 'ប្រុស',
+        className: normalizeText(s.className),
+      }))
+      .filter((s) => s.nameKm || s.nameEn),
+    reportLink: normalizeText(source.reportLink),
+    shortList: normalizeText(source.shortList) || 'រង់ចាំពិនិត្យ',
+  };
+}
+
 /**
  * Create or update a project with lock enforcement, auto-code, completeness & duplicate check.
+ *
+ * An existing project is read fresh from the server and only the fields the user changed in the form
+ * are written, so scores, committee assignments and other people's edits are never overwritten.
+ * `base` is what the form showed when it opened.
  */
-export async function saveProject(projectInput, user, settings) {
+export async function saveProject(projectInput, user, settings, { base = null } = {}) {
   const allProjects = (await dbAdapter.getCollection('projects')).map(normalizeProjectRecord);
-  const existing = projectInput.id ? allProjects.find((p) => p.id === projectInput.id) : null;
+  let existing = null;
+  if (projectInput.id) {
+    const fresh = await dbAdapter.getDocFresh('projects', projectInput.id);
+    if (!fresh) throw new Error('រកមិនឃើញគម្រោងទេ។ គម្រោងនេះប្រហែលត្រូវបានលុបរួចហើយ។');
+    existing = normalizeProjectRecord(fresh);
+  }
 
   if (existing) {
     if (!canEditProject(user, existing, settings)) {
@@ -315,19 +369,20 @@ export async function saveProject(projectInput, user, settings) {
     }
   }
 
-  const cleanStudents = (projectInput.students || [])
-    .slice(0, 4)
-    .map((s) => ({
-      nameKm: normalizeText(s.nameKm),
-      nameEn: normalizeText(s.nameEn),
-      gender: normalizeText(s.gender) || 'ប្រុស',
-      className: normalizeText(s.className),
-    }))
-    .filter((s) => s.nameKm || s.nameEn);
+  const form = pickFormFields(projectInput, user.campus);
+  let changes = form;
+  if (existing) {
+    const before = pickFormFields(base || existing, user.campus);
+    changes = Object.fromEntries(
+      Object.entries(form).filter(([key, value]) => stableStringify(value) !== stableStringify(before[key]))
+    );
+    // Keep the mentor unless a new one was explicitly chosen; a mentor can never reassign
+    if (isMentor(user) || !form.mentorId) delete changes.mentorId;
+    if (!canEditEvalStatus(user)) delete changes.evalStatus;
+  }
+  const merged = { ...(existing || {}), ...changes };
 
-  const campus = projectInput.campus || user.campus || 'BT';
-
-  const duplicates = detectDuplicateStudents(cleanStudents, campus, allProjects, existing?.id || null);
+  const duplicates = detectDuplicateStudents(merged.students, merged.campus, allProjects, existing?.id || null);
   if (duplicates.length > 0) {
     const err = new Error('DUPLICATE_STUDENTS');
     err.code = 'DUPLICATE_STUDENTS';
@@ -335,56 +390,40 @@ export async function saveProject(projectInput, user, settings) {
     throw err;
   }
 
-  const subjectKm = normalizeText(projectInput.subjectKm);
-  const subjectEn = normalizeText(projectInput.subjectEn) || getSubjectEn(subjectKm);
-  const mentorNameEn = normalizeText(projectInput.mentorNameEn);
-  const code =
-    normalizeText(projectInput.code) ||
-    generateProjectCode(subjectKm, mentorNameEn, allProjects, existing?.id || null);
+  const newCode = () =>
+    generateProjectCode(merged.subjectKm, merged.mentorNameEn, allProjects, existing?.id || null);
+  const updatedAt = new Date().toISOString();
+  let saved;
 
-  const evalStatus = canEditEvalStatus(user)
-    ? (normalizeText(projectInput.evalStatus) || existing?.evalStatus || 'រង់ចាំពិនិត្យ')
-    : (existing?.evalStatus || 'រង់ចាំពិនិត្យ');
+  if (existing) {
+    const write = { ...changes, updatedAt };
+    if ('code' in write && !write.code) write.code = newCode();
+    if (write.students) write.studentCount = write.students.length;
+    if (write.evalStatus) {
+      const evaluated = applyEvaluationRules(merged);
+      for (const key of ['penalty', 'rawAverage', 'finalScore', 'result']) write[key] = evaluated[key];
+    }
+    const { isComplete } = evaluateCompleteness(merged);
+    if (isComplete !== existing.isComplete) write.isComplete = isComplete;
 
-  const projectType = canonicalProjectType(projectInput.projectType);
-  const module = inferProjectModule(projectInput.module || existing?.module, projectType);
+    await dbAdapter.mergeDocFields('projects', existing.id, write);
+    saved = normalizeProjectRecord({ ...existing, ...write });
+  } else {
+    const record = applyEvaluationRules({
+      ...form,
+      id: generateId('prj'),
+      code: form.code || newCode(),
+      evalStatus: canEditEvalStatus(user) ? form.evalStatus : 'រង់ចាំពិនិត្យ',
+      // Only new projects default to the creator
+      mentorId: isMentor(user) ? user.id : form.mentorId || user.id,
+      studentCount: form.students.length,
+      penalty: 0,
+      updatedAt,
+    });
+    record.isComplete = evaluateCompleteness(record).isComplete;
+    saved = await dbAdapter.saveDoc('projects', record);
+  }
 
-  const record = applyEvaluationRules({
-    ...(existing || {}),
-    id: existing ? existing.id : generateId('prj'),
-    campus,
-    round: normalizeText(projectInput.round) || existing?.round || 'ជុំទី១',
-    module,
-    evalStatus,
-    code,
-    subjectKm,
-    subjectEn,
-    // Never reassign an existing project to the editing admin/lead/vice_admin:
-    // keep existing mentorId unless a new mentor was explicitly chosen. Only new projects default to the creator.
-    mentorId: isMentor(user)
-      ? (existing?.mentorId || user.id)
-      : existing
-        ? (projectInput.mentorId || existing.mentorId || '')
-        : (projectInput.mentorId || user.id),
-    mentorNameKm: normalizeText(projectInput.mentorNameKm),
-    mentorNameEn,
-    mentorGender: normalizeText(projectInput.mentorGender) || 'ប្រុស',
-    mentorPhone: normalizeText(projectInput.mentorPhone),
-    topicKm: normalizeText(projectInput.topicKm),
-    topicEn: normalizeText(projectInput.topicEn),
-    projectType,
-    students: cleanStudents,
-    studentCount: cleanStudents.length,
-    reportLink: normalizeText(projectInput.reportLink),
-    shortList: normalizeText(projectInput.shortList) || 'រង់ចាំពិនិត្យ',
-    penalty: existing?.penalty || 0,
-    updatedAt: new Date().toISOString(),
-  });
-
-  const { isComplete } = evaluateCompleteness(record);
-  record.isComplete = isComplete;
-
-  const saved = await dbAdapter.saveDoc('projects', record);
   // Layer 1: Clear local draft once confirmed saved
   draftManager.clearDraft(existing ? `project_${existing.id}` : 'project_new');
   draftManager.clearDraft(`project_${saved.id}`);

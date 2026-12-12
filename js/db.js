@@ -40,13 +40,21 @@ const STORAGE_KEYS = {
   mentorReports: 'ngs_hub_mentor_reports_v1',
 };
 
+// v2: v1 caches may hold records whose stored `id` field replaced the real document id
 const CLOUD_CACHE_KEYS = {
-  users: 'ngs_hub_cloud_cache_users_v1',
-  projects: 'ngs_hub_cloud_cache_projects_v1',
-  settings: 'ngs_hub_cloud_cache_settings_v1',
-  support: 'ngs_hub_cloud_cache_support_v1',
-  mentorReports: 'ngs_hub_cloud_cache_mentor_reports_v1',
+  users: 'ngs_hub_cloud_cache_users_v2',
+  projects: 'ngs_hub_cloud_cache_projects_v2',
+  settings: 'ngs_hub_cloud_cache_settings_v2',
+  support: 'ngs_hub_cloud_cache_support_v2',
+  mentorReports: 'ngs_hub_cloud_cache_mentor_reports_v2',
 };
+
+// Drop the old browser caches (copies only; Firestore is not touched)
+try {
+  for (const key of Object.values(CLOUD_CACHE_KEYS)) localStorage.removeItem(key.replace(/_v2$/, '_v1'));
+} catch {
+  // no localStorage in this context
+}
 
 export const DEFAULT_DEMO_USERS = [
   {
@@ -762,7 +770,7 @@ export const dbAdapter = {
     const ctx = await initFirebaseIfConfigured();
     const fsColName = FIRESTORE_COLLECTIONS[name] || name;
     const snap = await ctx.fsMod.getDocs(ctx.fsMod.collection(ctx.db, fsColName));
-    const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
     memoryCache[name] = items;
     writeCloudLocalCache(name, items);
     return structuredClone(items);
@@ -811,7 +819,7 @@ export const dbAdapter = {
     const fsColName = FIRESTORE_COLLECTIONS[collectionName] || collectionName;
     const snap = await ctx.fsMod.getDoc(ctx.fsMod.doc(ctx.db, fsColName, docId));
     if (!snap.exists()) return null;
-    const record = { id: snap.id, ...snap.data() };
+    const record = { ...snap.data(), id: snap.id };
 
     if (memoryCache[collectionName]) {
       const idx = memoryCache[collectionName].findIndex((i) => i.id === record.id);
@@ -883,6 +891,21 @@ export const dbAdapter = {
     return this.getCollection(collectionName, true);
   },
 
+  /**
+   * Merge ONLY the given fields into several existing documents. Each patch is { id, ...changedFields };
+   * every other stored field is left as it is.
+   */
+  async mergeCollectionBatch(collectionName, patches) {
+    if (!isUsingDemoMode()) return this.saveCollectionBatch(collectionName, patches); // Cloud writes already merge
+
+    const list = await this.getCollection(collectionName);
+    const byId = new Map(patches.map((p) => [p.id, p]));
+    const next = list.map((item) => (byId.has(item.id) ? { ...item, ...byId.get(item.id) } : item));
+    localStorage.setItem(STORAGE_KEYS[collectionName], JSON.stringify(next));
+    memoryCache[collectionName] = next;
+    return structuredClone(next);
+  },
+
   async deleteDoc(collectionName, docId) {
     if (isUsingDemoMode()) {
       const list = await this.getCollection(collectionName);
@@ -924,7 +947,7 @@ export const dbAdapter = {
 
     const ctx = await initFirebaseIfConfigured();
     const snap = await ctx.fsMod.getDoc(ctx.fsMod.doc(ctx.db, FIRESTORE_COLLECTIONS.settings, 'registration'));
-    const data = snap.exists() ? { id: snap.id, ...snap.data() } : { ...DEFAULT_DEMO_SETTINGS };
+    const data = snap.exists() ? { ...snap.data(), id: snap.id } : { ...DEFAULT_DEMO_SETTINGS };
     memoryCache.settings = data;
     writeCloudLocalCache('settings', data);
     return structuredClone(data);

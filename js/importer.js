@@ -491,15 +491,14 @@ export async function commitExcelImport(preview, { skipDuplicates = false } = {}
     };
 
     if (match) {
-      // UPDATE in place: keep id, round, evaluators, scores, evalStatus, createdAt and any other
-      // stored fields (via ...match). Excel-owned fields below are overwritten with the real cell values so
-      // previously shifted values never survive a re-import. mentorId is preserved when already linked, and
-      // reportLink is replaced only by a real http(s) URL (bulk-imported folder links survive a re-import).
-      await dbAdapter.saveDoc('projects', {
-        ...match,
+      // UPDATE in place, writing only Excel-owned fields: round, evaluators, scores, evalStatus and every
+      // other stored field stay as they are, even if someone changes them while the import is running.
+      // mentorId is replaced only when the row resolves to one, and reportLink only by a real http(s) URL
+      // (bulk-imported folder links survive a re-import).
+      await dbAdapter.mergeDocFields('projects', match.id, {
         ...importFields,
-        mentorId: mentorId || match.mentorId || '',
-        reportLink: row.reportUrl || match.reportLink || '',
+        ...(mentorId ? { mentorId } : {}),
+        ...(row.reportUrl ? { reportLink: row.reportUrl } : {}),
         round: normalizeRoundLabel(match.round),
         shortList: row.shortList,
       });
