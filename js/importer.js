@@ -316,18 +316,19 @@ export async function parseOfficialExcel(arrayBuffer, selectedCampus = 'BT', she
       duplicateCodeInFile,
       // Cells that were empty, where the values above are only defaults
       blankCells: {
+        // Which of the four student slots (0-3) have a name in Excel
+        studentSlots: [0, 1, 2, 3].filter((s) => {
+          const at = COL.STUDENTS_START + s * 4;
+          return cellStr(row, at) || cellStr(row, at + 1);
+        }),
         subjectEn: !cellStr(row, COL.SUBJECT_EN),
         mentorGender: !cellStr(row, COL.MENTOR_GENDER),
         shortList: !cellStr(row, COL.SHORT_LIST),
-        genders: students.map((_, i) => {
-          const filled = [0, 1, 2, 3].filter((s) => {
-            const at = COL.STUDENTS_START + s * 4;
-            return cellStr(row, at) || cellStr(row, at + 1);
-          });
-          return !cellStr(row, COL.STUDENTS_START + filled[i] * 4 + 2);
-        }),
       },
     };
+    projectDraft.blankCells.genders = projectDraft.blankCells.studentSlots.map(
+      (s) => !cellStr(row, COL.STUDENTS_START + s * 4 + 2)
+    );
 
     const { isComplete } = evaluateCompleteness(projectDraft);
     projectDraft.isComplete = isComplete;
@@ -406,16 +407,21 @@ export async function parseOfficialExcel(arrayBuffer, selectedCampus = 'BT', she
   };
 }
 
-/** A blank student cell keeps the stored value of the same student (matched by Khmer or English name). */
-function mergeStudents(stored, incoming, blankGenders = []) {
+/**
+ * A blank student cell keeps the stored value of the same student (matched by Khmer or English name).
+ * A completely blank student slot keeps the stored student at that position.
+ */
+function mergeStudents(stored, incoming, blankGenders = [], filledSlots = []) {
   const list = Array.isArray(stored) ? stored : [];
-  return incoming.map((st, i) => {
+  const matched = new Set();
+  const merged = incoming.map((st, i) => {
     const km = normalizeStudentKey(st.nameKm);
     const en = normalizeStudentKey(st.nameEn);
     const old = list.find(
       (o) => o && ((km && normalizeStudentKey(o.nameKm) === km) || (en && normalizeStudentKey(o.nameEn) === en))
     );
     if (!old) return st;
+    matched.add(old);
     return {
       nameKm: st.nameKm || old.nameKm || '',
       nameEn: st.nameEn || old.nameEn || '',
@@ -423,6 +429,12 @@ function mergeStudents(stored, incoming, blankGenders = []) {
       className: st.className || old.className || '',
     };
   });
+  list.forEach((old, i) => {
+    if (i < 4 && !filledSlots.includes(i) && !matched.has(old) && (old?.nameKm || old?.nameEn)) {
+      merged.splice(i, 0, old);
+    }
+  });
+  return merged;
 }
 
 /**
@@ -435,7 +447,7 @@ export function buildImportUpdate(stored, row, importFields) {
   );
 
   if (update.students) {
-    update.students = mergeStudents(stored.students, update.students, blank.genders);
+    update.students = mergeStudents(stored.students, update.students, blank.genders, blank.studentSlots);
     update.studentCount = update.students.length;
   } else {
     delete update.studentCount;

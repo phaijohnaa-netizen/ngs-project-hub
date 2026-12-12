@@ -1137,12 +1137,12 @@ export async function buildFullBackupSnapshot(actor) {
   };
 }
 
-export async function exportFullBackupJson(actor) {
+export async function exportFullBackupJson(actor, label = 'Backup') {
   const snapshot = await buildFullBackupSnapshot(actor);
   const now = new Date();
   const pad = (n) => String(n).padStart(2, '0');
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-  const filename = `NGS_Project_Hub_Backup_${stamp}.json`;
+  const filename = `NGS_Project_Hub_${label}_${stamp}.json`;
 
   const jsonText = JSON.stringify(snapshot, null, 2);
   if (typeof document !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
@@ -1236,7 +1236,67 @@ export function parseBackupJson(jsonInput) {
   };
 }
 
-export async function restoreFullBackupJson(parsedBackup, actor) {
+/** JSON text with sorted keys, so the same value always compares equal. */
+function stableJson(value) {
+  return JSON.stringify(value, (_, v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]]))
+      : v
+  );
+}
+
+const recordStamp = (record) => String(record?.updatedAt || record?.createdAt || '');
+
+/**
+ * What a restore would do to the current data. Writes nothing.
+ * `replacesRecords`: offline mode replaces whole records; Cloud mode merges fields into them.
+ */
+export function compareBackupWithCurrent(backup, current, { exportedAt = '', replacesRecords = false } = {}) {
+  const result = { overwritten: 0, newer: 0, newerLabels: [], recreated: 0, keptOnlyCurrent: 0, settingsChange: false };
+  let latestCurrent = '';
+
+  for (const name of ['ngs_projects', 'ngs_users', 'ngs_support', 'ngs_mentor_reports']) {
+    const now = new Map((current[name] || []).map((r) => [r.id, r]));
+    const incoming = backup[name] || [];
+    for (const r of now.values()) {
+      if (recordStamp(r) > latestCurrent) latestCurrent = recordStamp(r);
+    }
+    for (const record of incoming) {
+      const old = now.get(record.id);
+      if (!old) {
+        result.recreated++;
+        continue;
+      }
+      const keys = Object.keys(replacesRecords ? { ...old, ...record } : record);
+      if (keys.every((k) => stableJson(record[k]) === stableJson(old[k]))) continue;
+      result.overwritten++;
+      if (recordStamp(old) > recordStamp(record)) {
+        result.newer++;
+        result.newerLabels.push(old.code || old.nameKm || old.nameEn || old.id);
+      }
+    }
+    const ids = new Set(incoming.map((r) => r.id));
+    result.keptOnlyCurrent += [...now.keys()].filter((id) => !ids.has(id)).length;
+  }
+
+  const settings = backup.ngs_settings;
+  if (settings) {
+    const now = current.ngs_settings || {};
+    result.settingsChange = Object.keys(settings).some(
+      (k) => k !== 'id' && k !== 'updatedAt' && stableJson(settings[k]) !== stableJson(now[k])
+    );
+    if (recordStamp(now) > latestCurrent) latestCurrent = recordStamp(now);
+  }
+
+  result.fileIsOlder = !exportedAt || latestCurrent > exportedAt;
+  return result;
+}
+
+/**
+ * Restore a backup file. Before anything is written, the current data is downloaded as a PreRestore
+ * file and `confirmRestore({ filename, comparison })` must return true. Returns null when it does not.
+ */
+export async function restoreFullBackupJson(parsedBackup, actor, { confirmRestore } = {}) {
   if (!actor || actor.role !== 'system_admin') {
     throw new Error('មានតែអ្នកគ្រប់គ្រងប្រព័ន្ធ (system_admin) ប៉ុណ្ណោះដែលអាចស្តារទិន្នន័យពី Backup បាន។');
   }
@@ -1271,6 +1331,15 @@ export async function restoreFullBackupJson(parsedBackup, actor) {
       rank: p.rank ?? ev.rank ?? null,
     };
   });
+
+  // Throws (so nothing is written) if the current data cannot be read from the server
+  const { filename, snapshot } = await exportFullBackupJson(actor, 'PreRestore');
+  const comparison = compareBackupWithCurrent(
+    { ...parsed.collections, ngs_projects: mergedProjects, ngs_mentor_reports: mentorReports },
+    snapshot.collections,
+    { exportedAt: parsed.exportedAt, replacesRecords: isUsingDemoMode() }
+  );
+  if (!confirmRestore || !(await confirmRestore({ filename, comparison }))) return null;
 
   if (mergedProjects.length > 0) {
     await dbAdapter.saveCollectionBatch('projects', mergedProjects);

@@ -374,6 +374,26 @@ function confirmBackupSaved(filename) {
   return confirm(`បានទាញយក Backup៖ ${filename}\nសូមពិនិត្យថាឯកសារនេះមាននៅក្នុង Downloads។\nចុច OK ដើម្បីលុប ឬ Cancel ដើម្បីបោះបង់។`);
 }
 
+/** Asked after the automatic pre-restore backup, before anything is written. */
+function confirmRestoreAfterBackup({ filename, comparison: c }) {
+  const lines = [`បានទាញយក Backup ទិន្នន័យបច្ចុប្បន្ន៖ ${filename}`, 'សូមពិនិត្យថាឯកសារនេះមាននៅក្នុង Downloads។', ''];
+  if (c.fileIsOlder) lines.push('⚠️ ព្រមាន៖ ឯកសារ Backup នេះចាស់ជាងទិន្នន័យបច្ចុប្បន្ន (ឬគ្មានកាលបរិច្ឆេទ)។');
+  if (c.newer) {
+    const more = c.newerLabels.length > 5 ? ' …' : '';
+    lines.push(`⚠️ កំណត់ត្រាថ្មីជាង ${c.newer} នឹងត្រូវសរសេរជាន់ដោយទិន្នន័យចាស់៖ ${c.newerLabels.slice(0, 5).join(', ')}${more}`);
+  }
+  lines.push(
+    `• កំណត់ត្រាដែលនឹងត្រូវកែប្រែ៖ ${c.overwritten}`,
+    `• កំណត់ត្រាដែលបច្ចុប្បន្នគ្មាន ហើយនឹងត្រូវបន្ថែម (អាចជាកំណត់ត្រាដែលបានលុប)៖ ${c.recreated}`,
+    `• កំណត់ត្រាដែលគ្មានក្នុង Backup (រក្សាទុកដដែល)៖ ${c.keptOnlyCurrent}`
+  );
+  if (c.settingsChange) lines.push('• ការកំណត់ប្រព័ន្ធនឹងត្រូវផ្លាស់ប្តូរ');
+  lines.push('', 'ចុច OK ដើម្បីស្តារ ឬ Cancel ដើម្បីបោះបង់។');
+  const ok = confirm(lines.join('\n'));
+  if (ok) setCloudSyncStatus('saving');
+  return ok;
+}
+
 // ==================== AUTH & SHELL INIT ====================
 function updateModeBadges() {
   const demo = isUsingDemoMode();
@@ -2604,9 +2624,16 @@ function bindEvents() {
     ) {
       return;
     }
-    setCloudSyncStatus('saving');
+    const restoreBtn = $('confirm-restore-json-btn');
+    restoreBtn.disabled = true;
     try {
-      const res = await restoreFullBackupJson(state.pendingRestoreBackup, state.user);
+      const res = await restoreFullBackupJson(state.pendingRestoreBackup, state.user, {
+        confirmRestore: confirmRestoreAfterBackup,
+      });
+      if (!res) {
+        showToast('បានបោះបង់ការស្តារ — គ្មានទិន្នន័យណាត្រូវបានកែប្រែទេ។', 'info');
+        return;
+      }
       state.pendingRestoreBackup = null;
       $('restore-preview-box')?.classList.add('hidden');
       await loadAllData(true);
@@ -2618,6 +2645,8 @@ function bindEvents() {
     } catch (err) {
       setCloudSyncStatus('error');
       showToast(err.message, 'danger');
+    } finally {
+      restoreBtn.disabled = false;
     }
   });
 
