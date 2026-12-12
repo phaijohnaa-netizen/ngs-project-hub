@@ -8,7 +8,7 @@
  */
 
 import { dbAdapter, generateId, isUsingDemoMode } from './firebase-config.js';
-import { canImportExcel } from './auth.js';
+import { canImportExcel, canManageUsers } from './auth.js';
 import {
   getSubjectByKm,
   getSubjectEn,
@@ -233,7 +233,8 @@ export async function parseOfficialExcel(arrayBuffer, selectedCampus = 'BT', she
 
   const campus = selectedCampus || detectCampusFromSheetName(targetSheetName, 'BT');
   const existingProjects = await dbAdapter.getCollection('projects');
-  const existingUsers = await dbAdapter.getCollection('users');
+  // Fresh read, so accounts an admin has just created are recognised
+  const existingUsers = await dbAdapter.getCollection('users', true);
 
   // matrix[0][0] is the first cell of the sheet range, which is needed to look up hyperlink cells
   const origin = window.XLSX.utils.decode_range(sheet['!ref']).s;
@@ -362,13 +363,7 @@ export async function parseOfficialExcel(arrayBuffer, selectedCampus = 'BT', she
 
     const mentorKey = normalizeKhmerNameKey(mentorNameKm || mentorNameEn);
     if (mentorKey && !mentorMap.has(mentorKey)) {
-      const kmNormKey = normalizeKhmerNameKey(mentorNameKm);
-      const enNormKey = normalizeKhmerNameKey(mentorNameEn);
-      const existingUser = existingUsers.find(
-        (u) =>
-          (kmNormKey && normalizeKhmerNameKey(u.nameKm) === kmNormKey) ||
-          (enNormKey && normalizeKhmerNameKey(u.nameEn) === enNormKey)
-      );
+      const existingUser = findMentorAccount(existingUsers, mentorNameKm, mentorNameEn);
       mentorMap.set(mentorKey, {
         existingUserId: existingUser ? existingUser.id : null,
         isNew: !existingUser,
@@ -462,18 +457,44 @@ export function buildImportUpdate(stored, row, importFields) {
   return update;
 }
 
+/** The stored account of a mentor named in the sheet (same Khmer or English name). */
+function findMentorAccount(users, nameKm, nameEn) {
+  const km = normalizeKhmerNameKey(nameKm);
+  const en = normalizeKhmerNameKey(nameEn);
+  return users.find(
+    (u) => (km && normalizeKhmerNameKey(u.nameKm) === km) || (en && normalizeKhmerNameKey(u.nameEn) === en)
+  );
+}
+
+/** Why this user may not import this preview ('' = allowed). Matches the Firestore rules. */
+export function getImportPermissionProblem(preview, user) {
+  if (!canImportExcel(user)) return 'អ្នកគ្មានសិទ្ធិនាំចូលទិន្នន័យ Excel ទេ។';
+  const newNames = preview.mentors.filter((m) => m.isNew).map((m) => m.nameKm || m.nameEn);
+  if (newNames.length === 0 || canManageUsers(user)) return '';
+  const listed = newNames.slice(0, 10).join(', ') + (newNames.length > 10 ? ` … (+${newNames.length - 10})` : '');
+  return `⛔ មិនអាចនាំចូលបានទេ៖ ឯកសារនេះមានគ្រូដឹកនាំ ${newNames.length} នាក់ ដែលមិនទាន់មានគណនី (${listed})។ មានតែអ្នកគ្រប់គ្រងប្រព័ន្ធ (system_admin) ទេដែលអាចបង្កើតគណនីបាន។ សូមឱ្យអ្នកគ្រប់គ្រងប្រព័ន្ធនាំចូល ឬបង្កើតគណនីទាំងនេះ រួចជ្រើសរើសឯកសារ Excel ម្តងទៀត។`;
+}
+
 /**
  * Commit previewed rows into storage and auto-create missing mentor accounts.
  * Note: skipDuplicates defaults to false (soft warning only, allowing multi-club students).
  */
-export async function commitExcelImport(preview, { skipDuplicates = false } = {}) {
-  const existingUsers = await dbAdapter.getCollection('users');
+export async function commitExcelImport(preview, { skipDuplicates = false, user } = {}) {
+  const existingUsers = await dbAdapter.getCollection('users', true);
+  // An account may have been added since the preview: use it instead of creating a second one
+  const mentors = preview.mentors.map((m) => {
+    const found = m.isNew && findMentorAccount(existingUsers, m.nameKm, m.nameEn);
+    return found ? { ...m, existingUserId: found.id, isNew: false } : m;
+  });
+  // Checked before the first write, so a blocked import leaves nothing half done
+  const problem = getImportPermissionProblem({ ...preview, mentors }, user);
+  if (problem) throw new Error(problem);
   const existingEmails = new Set(existingUsers.map((u) => normalizeText(u.email).toLowerCase()));
   const mentorIdByKey = new Map();
 
   let createdMentors = 0;
   let seq = 1;
-  for (const m of preview.mentors) {
+  for (const m of mentors) {
     const key = normalizeKhmerNameKey(m.nameKm || m.nameEn);
     if (m.existingUserId) {
       mentorIdByKey.set(key, m.existingUserId);

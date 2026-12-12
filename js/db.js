@@ -617,6 +617,37 @@ export function clearSessionData() {
   clearMemoryCache();
 }
 
+const LOGOUT_STEP_TIMEOUT_MS = 4000;
+
+/** True when the Firestore step finishes in time without an error. */
+async function finishesInTime(promise) {
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(false), LOGOUT_STEP_TIMEOUT_MS);
+  });
+  const done = promise.then(() => true, () => false);
+  const result = await Promise.race([done, timeout]);
+  clearTimeout(timer);
+  return result;
+}
+
+/** False while queued writes have not reached the server (offline): clearing the disk cache would lose them. */
+export async function hasSyncedAllWrites() {
+  if (!firestoreCtx) return true;
+  return finishesInTime(firestoreCtx.fsMod.waitForPendingWrites(firestoreCtx.db));
+}
+
+/**
+ * Delete Firestore's on-disk copy (IndexedDB) in this browser; nothing on the server changes.
+ * False when it could not be removed (e.g. the app is still open in another tab). Reload the page afterwards.
+ */
+export async function clearFirestoreDiskCache() {
+  if (!firestoreCtx?.offlinePersistenceEnabled) return true;
+  const { db, fsMod } = firestoreCtx;
+  firestoreCtx = null;
+  return finishesInTime(fsMod.terminate(db).then(() => fsMod.clearIndexedDbPersistence(db)));
+}
+
 export function generateId(prefix = 'id') {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -632,7 +663,9 @@ function readCloudLocalCache(name) {
 
 function writeCloudLocalCache(name, data) {
   try {
-    localStorage.setItem(CLOUD_CACHE_KEYS[name], JSON.stringify(data));
+    // A legacy stored passcode is never copied to the browser disk (the server record is not changed)
+    const copy = name === 'users' ? data.map(({ passcode, ...user }) => user) : data;
+    localStorage.setItem(CLOUD_CACHE_KEYS[name], JSON.stringify(copy));
   } catch {
     // ignore quota errors
   }

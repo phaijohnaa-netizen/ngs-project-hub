@@ -16,11 +16,13 @@
 import {
   DEFAULT_DEMO_USERS,
   SYSTEM_OWNER_EMAIL,
+  clearFirestoreDiskCache,
   clearMemoryCache,
   clearSessionData,
   createAuthUserWithSecondaryApp,
   dbAdapter,
   generateId,
+  hasSyncedAllWrites,
   isUsingDemoMode,
   requireFullBackup,
   setOfflineModeForced,
@@ -232,14 +234,21 @@ export async function loginOfflineDemo(email = SYSTEM_OWNER_EMAIL, password = 'a
 }
 
 export async function logout() {
-  if (!isUsingDemoMode()) {
+  const cloud = !isUsingDemoMode();
+  let synced = true;
+  if (cloud) {
     const fbAuth = await dbAdapter.getFirebaseAuth();
+    // Before sign-out: queued writes can only be sent while still signed in
+    synced = await hasSyncedAllWrites();
     if (fbAuth) {
       await fbAuth.authMod.signOut(fbAuth.auth);
     }
   }
   setCurrentUser(null);
   clearSessionData();
+  // Unsent writes exist only in the disk cache, so it is kept until they reach the server
+  const diskCacheCleared = !cloud || (synced && (await clearFirestoreDiskCache()));
+  return { diskCacheCleared };
 }
 
 // ==================== 4-ROLE PERMISSION HELPERS ====================

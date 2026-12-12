@@ -104,6 +104,7 @@ import {
 } from './projects.js';
 import {
   commitExcelImport,
+  getImportPermissionProblem,
   commitFolderLinkImport,
   downloadSampleExcelTemplate,
   listRegistrationSheets,
@@ -1408,6 +1409,11 @@ function renderImportPreview(preview) {
   setCount($('imp-stat-duplicates'), preview.stats.duplicateRowsCount);
   $('imp-stat-sheet').textContent = preview.sheetName;
 
+  const problem = getImportPermissionProblem(preview, state.user);
+  $('import-permission-warning').textContent = problem;
+  $('import-permission-warning').classList.toggle('hidden', !problem);
+  $('confirm-import-btn').disabled = Boolean(problem);
+
   const warnBox = $('import-duplicate-warning');
   if (preview.stats.duplicateRowsCount > 0) {
     warnBox.classList.remove('hidden');
@@ -2248,7 +2254,10 @@ function bindEvents() {
     clearTimeout(state.scoringDraftTimer);
     clearTimeout(state.mentorReportDraftTimer);
     state.dirtyKeys.clear();
-    await logout();
+    const { diskCacheCleared } = await logout();
+    if (!diskCacheCleared) {
+      alert('បានចាកចេញហើយ ប៉ុន្តែទិន្នន័យខ្លះនៅសល់ក្នុង Browser នេះ (ការកែប្រែមិនទាន់ផ្ញើទៅ Cloud ឬកម្មវិធីនៅបើកក្នុង Tab ផ្សេង)។ បើជាម៉ាស៊ីនរួម សូមបិទ Tab ផ្សេង ភ្ជាប់អ៊ីនធឺណិត រួចចូល និងចាកចេញម្តងទៀត។');
+    }
     // A reload also drops the previous user's data held in memory and on screen
     location.reload();
   });
@@ -2711,7 +2720,7 @@ function bindEvents() {
     if (!state.importPreview) return;
     try {
       const skipDuplicates = $('import-skip-duplicates').checked;
-      const res = await commitExcelImport(state.importPreview, { skipDuplicates });
+      const res = await commitExcelImport(state.importPreview, { skipDuplicates, user: state.user });
       state.importPreview = null;
       state.importBuffer = null;
       $('import-sheet-group').classList.add('hidden');
