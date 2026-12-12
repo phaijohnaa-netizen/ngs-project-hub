@@ -8,9 +8,10 @@
   <!-- Google Fonts: Moul & Battambang (Khmer) -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Battambang:wght@400;700&family=Moul&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=2026-12-09.3" />
-  <link rel="stylesheet" href="css/print.css?v=2026-12-09.3" />
+  <link href="https://fonts.googleapis.com/css2?family=Battambang:wght@400;700&family=Moul&family=Kantumruy+Pro:wght@400;500;600;700&family=Noto+Sans+Khmer:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css?v=2026-12-12.1" />
+  <link rel="stylesheet" href="css/print.css?v=2026-12-12.1" />
+  <link rel="stylesheet" href="css/floating.css?v=2026-12-12.1" media="screen" />
   <!-- SheetJS (xlsx) CDN for Official Excel Import & Sample Template -->
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head>
@@ -220,25 +221,25 @@
           <div class="stats-grid" id="dash-kpis">
             <div class="stat-card stat-card-indigo">
               <div class="stat-label">គម្រោងសរុប</div>
-              <div class="stat-value stat-indigo" id="dash-kpi-projects">0</div>
+              <div class="stat-value stat-indigo" id="dash-kpi-projects">០</div>
             </div>
             <div class="stat-card stat-card-blue">
               <div class="stat-label">សិស្សចូលរួមសរុប</div>
-              <div class="stat-value stat-blue" id="dash-kpi-students">0</div>
+              <div class="stat-value stat-blue" id="dash-kpi-students">០</div>
             </div>
             <div class="stat-card stat-card-orange">
               <div class="stat-label">វឌ្ឍនភាពវាយតម្លៃ</div>
-              <div class="stat-value stat-orange" id="dash-kpi-eval">0 / 0 (0%)</div>
+              <div class="stat-value stat-orange" id="dash-kpi-eval">០ / ០ (០%)</div>
             </div>
             <div class="stat-card stat-card-green">
               <div class="stat-label">ព័ត៌មានពេញលេញ / មិនទាន់ពេញលេញ</div>
               <div class="dash-complete-split">
                 <button type="button" class="dash-complete-btn dash-complete-ok" data-dash-complete="complete" title="មើលគម្រោងពេញលេញ">
-                  <span id="dash-kpi-complete">0</span><small>ពេញលេញ</small>
+                  <span id="dash-kpi-complete">០</span><small>ពេញលេញ</small>
                 </button>
                 <span class="dash-complete-sep">/</span>
                 <button type="button" class="dash-complete-btn dash-complete-bad" data-dash-complete="incomplete" title="មើលគម្រោងមិនទាន់ពេញលេញ">
-                  <span id="dash-kpi-incomplete">0</span><small>មិនទាន់ពេញលេញ</small>
+                  <span id="dash-kpi-incomplete">០</span><small>មិនទាន់ពេញលេញ</small>
                 </button>
               </div>
             </div>
@@ -247,6 +248,22 @@
           <div class="card dash-card">
             <h3 class="dash-card-title muol-heading">⚡ សកម្មភាពរហ័ស (Quick Actions)</h3>
             <div id="dash-quick-actions" class="dash-quick-grid"></div>
+          </div>
+
+          <div class="dash-chart-grid">
+            <div class="card dash-card">
+              <h3 class="dash-card-title muol-heading">ភាពពេញលេញនៃព័ត៌មាន</h3>
+              <div id="dash-chart-complete"></div>
+            </div>
+            <div class="card dash-card">
+              <h3 class="dash-card-title muol-heading">គម្រោងតាមមុខវិជ្ជា</h3>
+              <div id="dash-chart-subjects"></div>
+            </div>
+          </div>
+
+          <div class="card dash-card hidden" id="dash-score-card">
+            <h3 class="dash-card-title muol-heading">ការបែងចែកពិន្ទុចុងក្រោយ</h3>
+            <div id="dash-chart-scores"></div>
           </div>
 
           <div class="dash-two-col">
@@ -267,19 +284,19 @@
           <div class="stats-grid">
             <div class="stat-card stat-card-indigo">
               <div class="stat-label">គម្រោងសរុប</div>
-              <div class="stat-value stat-indigo" id="stat-total-projects">0</div>
+              <div class="stat-value stat-indigo" id="stat-total-projects">០</div>
             </div>
             <div class="stat-card stat-card-green">
               <div class="stat-label">ព័ត៌មានពេញលេញ</div>
-              <div class="stat-value stat-green" id="stat-complete-projects">0</div>
+              <div class="stat-value stat-green" id="stat-complete-projects">០</div>
             </div>
             <div class="stat-card stat-card-orange">
               <div class="stat-label">មិនទាន់ពេញលេញ</div>
-              <div class="stat-value stat-orange" id="stat-incomplete-projects">0</div>
+              <div class="stat-value stat-orange" id="stat-incomplete-projects">០</div>
             </div>
             <div class="stat-card stat-card-blue">
               <div class="stat-label">សិស្សចូលរួមសរុប</div>
-              <div class="stat-value stat-blue" id="stat-total-students">0</div>
+              <div class="stat-value stat-blue" id="stat-total-students">០</div>
             </div>
           </div>
 
@@ -292,8 +309,8 @@
               </div>
               <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
                 <span class="small text-muted"><strong>តាមជុំ៖</strong></span>
-                <span class="badge badge-success" id="stat-round-1">ជុំទី១៖ 0</span>
-                <span class="badge badge-muted" id="stat-round-2">ជុំទី២៖ 0</span>
+                <span class="badge badge-success" id="stat-round-1">ជុំទី១៖ ០</span>
+                <span class="badge badge-muted" id="stat-round-2">ជុំទី២៖ ០</span>
               </div>
             </div>
           </div>
@@ -771,19 +788,19 @@
           <div class="stats-grid">
             <div class="stat-card stat-card-indigo">
               <div class="stat-label">គម្រោងត្រូវវាយតម្លៃ</div>
-              <div class="stat-value stat-indigo" id="score-stat-total">0</div>
+              <div class="stat-value stat-indigo" id="score-stat-total">០</div>
             </div>
             <div class="stat-card stat-card-blue">
               <div class="stat-label">ដាក់ពិន្ទុរួចរាល់ (2/2)</div>
-              <div class="stat-value stat-blue" id="score-stat-done">0</div>
+              <div class="stat-value stat-blue" id="score-stat-done">០</div>
             </div>
             <div class="stat-card stat-card-green">
               <div class="stat-label">ជាប់ (≥ 50)</div>
-              <div class="stat-value stat-green" id="score-stat-pass">0</div>
+              <div class="stat-value stat-green" id="score-stat-pass">០</div>
             </div>
             <div class="stat-card stat-card-orange">
               <div class="stat-label">ធ្លាក់</div>
-              <div class="stat-value stat-orange" id="score-stat-fail">0</div>
+              <div class="stat-value stat-orange" id="score-stat-fail">០</div>
             </div>
           </div>
 
@@ -1490,10 +1507,10 @@
        Add new js/ modules to the list below. -->
   <script>
     (() => {
-      const APP_VERSION = '2026-12-09.6';
+      const APP_VERSION = '2026-12-12.1';
       const modules = [
         'app', 'auth', 'constants', 'db', 'evaluators', 'firebase-config',
-        'importer', 'khmer-date', 'projects', 'reports', 'rubrics', 'scoring',
+        'importer', 'khmer-date', 'projects', 'reports', 'rubrics', 'scoring', 'ui-effects',
       ];
       const importMap = document.createElement('script');
       importMap.type = 'importmap';

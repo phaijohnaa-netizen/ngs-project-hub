@@ -29,6 +29,15 @@ import {
   toSafeUrl,
 } from './constants.js';
 import {
+  areaLineChart,
+  columnChart,
+  donutChart,
+  initTooltips,
+  replayCounts,
+  setCount,
+  toKhmerNumerals as toKhmerDigits,
+} from './ui-effects.js';
+import {
   dbAdapter,
   deduplicateUsersInDb,
   draftManager,
@@ -187,11 +196,6 @@ const VIEW_TITLES = {
 // ==================== HELPERS ====================
 const $ = (id) => document.getElementById(id);
 
-function toKhmerDigits(val) {
-  const khDigits = ['០', '១', '២', '៣', '៤', '៥', '៦', '៧', '៨', '៩'];
-  return String(val ?? '').replace(/[0-9]/g, (d) => khDigits[Number(d)]);
-}
-
 function escapeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -213,7 +217,7 @@ function showToast(message, type = 'info') {
 function formatSyncTime(dateInput = new Date()) {
   const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return toKhmerDigits(d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
 }
 
 function setCloudSyncStatus(mode = 'saved', customText = '') {
@@ -305,13 +309,13 @@ function formatDateTime(iso) {
   if (!iso) return 'មិនមានកំណត់';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('km-KH', {
+  return toKhmerDigits(d.toLocaleString('km-KH', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
-  });
+  }));
 }
 
 function getEvalStatusBadgeClass(status) {
@@ -321,7 +325,7 @@ function getEvalStatusBadgeClass(status) {
 }
 
 function renderPenaltyBadge(project) {
-  return project.penalty ? `<span class="badge badge-danger">-${project.penalty} ពិន្ទុ</span>` : '';
+  return project.penalty ? `<span class="badge badge-danger">-${toKhmerDigits(project.penalty)} ពិន្ទុ</span>` : '';
 }
 
 function renderDriveLink(project, label = '📁 បើក Folder', className = 'btn btn-outline btn-sm') {
@@ -578,6 +582,7 @@ function switchView(viewName) {
   if (isMobileViewport()) {
     closeMobileSidebar();
   }
+  replayCounts($(`view-${viewName}`));
 }
 
 // ==================== LOCK BANNER & ENFORCEMENT ====================
@@ -648,7 +653,7 @@ function renderDashProgress(label, done, total, hint = '') {
       <span>${escapeHtml(label)}</span>
       <strong>${toKhmerDigits(done)} / ${toKhmerDigits(total)} (${toKhmerDigits(pct)}%)</strong>
     </div>
-    <div class="dash-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>
+    <div class="dash-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" data-tip="${escapeHtml(label)}៖ ${toKhmerDigits(done)} / ${toKhmerDigits(total)} (${toKhmerDigits(pct)}%)"><span style="width:${pct}%"></span></div>
     ${hint ? `<div class="small text-muted">${escapeHtml(hint)}</div>` : ''}
   </div>`;
 }
@@ -673,11 +678,12 @@ function renderDashboardView() {
   const scored = list.filter((p) => getScoringProgress(p).isComplete).length;
   const evalPct = total > 0 ? Math.round((scored / total) * 100) : 0;
 
-  $('dash-kpi-projects').textContent = toKhmerDigits(total);
-  $('dash-kpi-students').textContent = toKhmerDigits(students);
-  $('dash-kpi-eval').textContent = `${toKhmerDigits(scored)} / ${toKhmerDigits(total)} (${toKhmerDigits(evalPct)}%)`;
-  $('dash-kpi-complete').textContent = toKhmerDigits(complete);
-  $('dash-kpi-incomplete').textContent = toKhmerDigits(total - complete);
+  setCount($('dash-kpi-projects'), total);
+  setCount($('dash-kpi-students'), students);
+  setCount($('dash-kpi-eval'), [scored, total, evalPct], (s, t, p) => `${s} / ${t} (${p}%)`);
+  setCount($('dash-kpi-complete'), complete);
+  setCount($('dash-kpi-incomplete'), total - complete);
+  renderDashboardCharts(list, complete);
 
   // Quick actions (role-aware)
   const isManager = canManageProjects(user);
@@ -707,7 +713,7 @@ function renderDashboardView() {
   $('dash-modules').innerHTML = keys
     .map((k) => {
       const n = byModule[k] || 0;
-      return `<button type="button" class="dash-module-row" data-dash-module="${escapeHtml(k)}" title="មើលគម្រោងក្នុងម៉ូឌុលនេះ">
+      return `<button type="button" class="dash-module-row" data-dash-module="${escapeHtml(k)}" data-tip="${escapeHtml(k || 'មិនទាន់កំណត់')}៖ ${toKhmerDigits(n)} គម្រោង">
         <span class="badge ${getProjectModuleMeta(k).badgeClass} dash-module-name">${escapeHtml(k || 'មិនទាន់កំណត់')}</span>
         <span class="dash-bar dash-bar-thin"><span style="width:${Math.round((n / maxCount) * 100)}%"></span></span>
         <strong class="dash-module-count">${toKhmerDigits(n)}</strong>
@@ -724,6 +730,45 @@ function renderDashboardView() {
     renderDashProgress('គម្រោងមានតំណភ្ជាប់ Google Drive', withLink, total) +
     renderDashProgress('គម្រោងបានចាត់តាំងគណៈកម្មការវាយតម្លៃគ្រប់ ២ នាក់', committeeReady, total) +
     renderDashProgress('គម្រោងបានដាក់ពិន្ទុរួចរាល់', eligibleScored, eligible.length, 'រាប់តែគម្រោងដែលអាចវាយតម្លៃបាន');
+}
+
+function renderDashboardCharts(list, complete) {
+  $('dash-chart-complete').innerHTML = donutChart(
+    [
+      { label: 'ពេញលេញ', value: complete, color: '#2f5bd3', colorEnd: '#5b8cff', attr: 'data-dash-complete="complete"' },
+      { label: 'មិនទាន់ពេញលេញ', value: list.length - complete, color: '#ea580c', colorEnd: '#fb923c', attr: 'data-dash-complete="incomplete"' },
+    ],
+    { unit: 'គម្រោង', centerLabel: 'ពេញលេញ' }
+  );
+
+  const bySubject = new Map();
+  list.forEach((p) => {
+    const key = p.subjectKm || 'មិនទាន់កំណត់';
+    bySubject.set(key, (bySubject.get(key) || 0) + 1);
+  });
+  const subjectOrder = SUBJECTS.map((s) => s.km);
+  const rank = (km) => (subjectOrder.includes(km) ? subjectOrder.indexOf(km) : subjectOrder.length);
+  $('dash-chart-subjects').innerHTML = columnChart(
+    [...bySubject].sort(([a], [b]) => rank(a) - rank(b)).map(([label, value]) => ({ label, value })),
+    { unit: 'គម្រោង' }
+  );
+
+  // Managers only: mentors must not see scores for the projects they mentor
+  const showScores = canViewAllScoring(state.user);
+  $('dash-score-card').classList.toggle('hidden', !showScores);
+  if (!showScores) {
+    $('dash-chart-scores').innerHTML = '';
+    return;
+  }
+  const buckets = Array.from({ length: 10 }, (_, i) => ({
+    label: `${toKhmerDigits(i * 10)}-${toKhmerDigits(i === 9 ? 100 : i * 10 + 9)}`,
+    value: 0,
+  }));
+  list.forEach((p) => {
+    if (!isEligibleForEvaluation(p.evalStatus) || p.finalScore === null || p.finalScore === undefined) return;
+    buckets[Math.min(9, Math.max(0, Math.floor(p.finalScore / 10)))].value += 1;
+  });
+  $('dash-chart-scores').innerHTML = areaLineChart(buckets, { unit: 'គម្រោង', tipLabel: 'ពិន្ទុ' });
 }
 
 function bindDashboardEvents() {
@@ -785,7 +830,7 @@ function updateProjectsBulkBar() {
     bar.classList.add('hidden');
   } else {
     bar.classList.remove('hidden');
-    $('bulk-selected-count').textContent = `បានជ្រើសរើស៖ ${state.selectedProjectIds.size} គម្រោង`;
+    $('bulk-selected-count').textContent = `បានជ្រើសរើស៖ ${toKhmerDigits(state.selectedProjectIds.size)} គម្រោង`;
   }
   const visibleList = getFilteredProjects();
   const selectAllCb = $('projects-select-all');
@@ -806,10 +851,10 @@ function renderProjectsView() {
     if (!validIds.has(id)) state.selectedProjectIds.delete(id);
   }
 
-  $('stat-total-projects').textContent = toKhmerDigits(list.length);
-  $('stat-complete-projects').textContent = toKhmerDigits(completeCount);
-  $('stat-incomplete-projects').textContent = toKhmerDigits(list.length - completeCount);
-  $('stat-total-students').textContent = toKhmerDigits(totalStudents);
+  setCount($('stat-total-projects'), list.length);
+  setCount($('stat-complete-projects'), completeCount);
+  setCount($('stat-incomplete-projects'), list.length - completeCount);
+  setCount($('stat-total-students'), totalStudents);
   const modRound = computeProjectModuleRoundSummary(list);
   if ($('stat-modules')) {
     // '' counts projects whose type is empty or not official; shown only when present.
@@ -839,7 +884,7 @@ function renderProjectsView() {
         .map((s) => escapeHtml(s.nameKm || s.nameEn))
         .slice(0, 2)
         .join(', ');
-      const extraCount = (p.students?.length || 0) > 2 ? ` +${p.students.length - 2}` : '';
+      const extraCount = (p.students?.length || 0) > 2 ? ` +${toKhmerDigits(p.students.length - 2)}` : '';
 
       const compBadge = p.isComplete
         ? `<span class="badge badge-success">ពេញលេញ</span>`
@@ -890,7 +935,7 @@ function renderProjectsView() {
             <div class="topic-en">${escapeHtml(p.mentorNameEn || '')}</div>
           </td>
           <td>
-            <strong>${p.students?.length || 0} នាក់</strong>
+            <strong>${toKhmerDigits(p.students?.length || 0)} នាក់</strong>
             <div class="topic-en">${studentPreview}${extraCount}</div>
           </td>
           <td style="white-space:nowrap;">${driveCell}</td>
@@ -949,13 +994,13 @@ function refreshStudentRowLabelsAndPreview() {
   const rows = document.querySelectorAll('#students-container [data-student-row]');
   rows.forEach((row, i) => {
     const label = row.querySelector('.student-row-top span');
-    if (label) label.textContent = `សិស្សទី ${i + 1}`;
+    if (label) label.textContent = `សិស្សទី ${toKhmerDigits(i + 1)}`;
   });
   $('add-student-row-btn').disabled = rows.length >= 4;
 
   const students = collectStudentsFromForm();
   const filledCount = students.filter((s) => s.nameKm || s.nameEn).length;
-  $('proj-student-count-label').textContent = `${filledCount} នាក់`;
+  $('proj-student-count-label').textContent = `${toKhmerDigits(filledCount)} នាក់`;
 
   const draft = {
     subjectKm: $('proj-subject-km').value,
@@ -1138,7 +1183,7 @@ function openProjectDetailModal(project) {
     .map(
       (s, i) => `
       <tr>
-        <td>${i + 1}</td>
+        <td>${toKhmerDigits(i + 1)}</td>
         <td>${escapeHtml(s.nameKm)}</td>
         <td>${escapeHtml(s.nameEn)}</td>
         <td>${escapeHtml(s.gender)}</td>
@@ -1158,7 +1203,7 @@ function openProjectDetailModal(project) {
       <div class="detail-item"><div class="detail-label">ការងារគម្រោង / ស្ថានភាព</div><div class="detail-value">${escapeHtml(project.evalStatus)} ${renderPenaltyBadge(project)} • ${project.isComplete ? 'ពេញលេញ' : 'មិនទាន់ពេញលេញ'}</div></div>
       <div class="detail-item"><div class="detail-label">តំណភ្ជាប់របាយការណ៍</div><div class="detail-value">${renderDriveLink(project, '📁 បើក Folder', '') || 'មិនទាន់មាន'}</div></div>
     </div>
-    <h4 style="margin-bottom:8px;">បញ្ជីសិស្សចូលរួម (${project.students?.length || 0} នាក់)</h4>
+    <h4 style="margin-bottom:8px;">បញ្ជីសិស្សចូលរួម (${toKhmerDigits(project.students?.length || 0)} នាក់)</h4>
     <div class="table-responsive">
       <table class="data-table">
         <thead><tr><th>#</th><th>ឈ្មោះ (ខ្មែរ)</th><th>Name (EN)</th><th>ភេទ</th><th>ថ្នាក់</th></tr></thead>
@@ -1316,15 +1361,15 @@ function updateSettingsStatusPreview() {
 function renderImportPreview(preview) {
   state.importPreview = preview;
   $('import-preview-area').classList.remove('hidden');
-  $('imp-stat-projects').textContent = preview.stats.totalProjects;
-  $('imp-stat-mentors').textContent = `${preview.stats.uniqueMentors} (+${preview.stats.newMentorsCount} ថ្មី)`;
-  $('imp-stat-duplicates').textContent = preview.stats.duplicateRowsCount;
+  setCount($('imp-stat-projects'), preview.stats.totalProjects);
+  setCount($('imp-stat-mentors'), [preview.stats.uniqueMentors, preview.stats.newMentorsCount], (all, added) => `${all} (+${added} ថ្មី)`);
+  setCount($('imp-stat-duplicates'), preview.stats.duplicateRowsCount);
   $('imp-stat-sheet').textContent = preview.sheetName;
 
   const warnBox = $('import-duplicate-warning');
   if (preview.stats.duplicateRowsCount > 0) {
     warnBox.classList.remove('hidden');
-    warnBox.textContent = `⚠️ រកឃើញ ${preview.stats.duplicateRowsCount} គម្រោងដែលមានឈ្មោះសិស្សស្ទួន។ អ្នកអាចធីក "រំលងជួរដែលមានសិស្សស្ទួន" ដើម្បីនាំចូលតែគម្រោងដែលគ្មានបញ្ហា។`;
+    warnBox.textContent = `⚠️ រកឃើញ ${toKhmerDigits(preview.stats.duplicateRowsCount)} គម្រោងដែលមានឈ្មោះសិស្សស្ទួន។ អ្នកអាចធីក "រំលងជួរដែលមានសិស្សស្ទួន" ដើម្បីនាំចូលតែគម្រោងដែលគ្មានបញ្ហា។`;
   } else {
     warnBox.classList.add('hidden');
   }
@@ -1340,12 +1385,12 @@ function renderImportPreview(preview) {
 
       return `
         <tr>
-          <td>${i + 1}</td>
+          <td>${toKhmerDigits(i + 1)}</td>
           <td><span class="code-chip">${escapeHtml(r.code)}</span></td>
           <td>${escapeHtml(r.subjectKm)}</td>
           <td>${escapeHtml(r.mentorNameKm || r.mentorNameEn)}</td>
           <td>${escapeHtml(r.topicKm || r.topicEn || '-')}</td>
-          <td>${r.studentCount} នាក់</td>
+          <td>${toKhmerDigits(r.studentCount)} នាក់</td>
           <td>${dupHtml}</td>
         </tr>
       `;
@@ -1364,12 +1409,12 @@ function renderFolderLinkPreview(preview) {
   state.folderLinkPreview = preview;
   const s = preview.stats;
   $('folder-link-preview-area').classList.remove('hidden');
-  $('folder-link-stat-matched').textContent = s.matched;
-  $('folder-link-stat-unmatched').textContent = s.unmatched;
-  $('folder-link-stat-update').textContent = s.toUpdate;
+  setCount($('folder-link-stat-matched'), s.matched);
+  setCount($('folder-link-stat-unmatched'), s.unmatched);
+  setCount($('folder-link-stat-update'), s.toUpdate);
   $('folder-link-summary').textContent =
     `សាខា ${preview.campus} • ${preview.round} • Sheet "${preview.sheetName}"៖ រកឃើញត្រូវគ្នា: ${s.matched} គម្រោង, មិនត្រូវគ្នា: ${s.unmatched}` +
-    ` (ជួរក្នុង Excel ${s.totalRows} • គម្រោងក្នុងជុំនេះ ${s.scopeProjects} • មានតំណភ្ជាប់ដូចគ្នារួចហើយ ${s.unchanged} • ជំនួសតំណភ្ជាប់ចាស់ ${s.replaced})`;
+    ` (ជួរក្នុង Excel ${toKhmerDigits(s.totalRows)} • គម្រោងក្នុងជុំនេះ ${toKhmerDigits(s.scopeProjects)} • មានតំណភ្ជាប់ដូចគ្នារួចហើយ ${toKhmerDigits(s.unchanged)} • ជំនួសតំណភ្ជាប់ចាស់ ${toKhmerDigits(s.replaced)})`;
 
   const listCodes = (rows) =>
     rows.slice(0, 10).map((r) => r.code).join(', ') + (rows.length > 10 ? ` … (+${rows.length - 10})` : '');
@@ -1464,8 +1509,8 @@ function renderEvaluatorCommitteeTab(round) {
   const eligibleProjects = roundProjects.filter((p) => isEligibleForEvaluation(p.evalStatus));
   const visibleSelectedCount = poolUsers.filter((u) => state.selectedEvaluatorIds.has(u.id)).length;
 
-  $('eval-pool-count').textContent = `គណៈកម្មការ៖ ${visibleSelectedCount} / ${poolUsers.length} នាក់`;
-  $('eval-eligible-count').textContent = `គម្រោងអាចវាយតម្លៃបាន៖ ${eligibleProjects.length}`;
+  $('eval-pool-count').textContent = `គណៈកម្មការ៖ ${toKhmerDigits(visibleSelectedCount)} / ${toKhmerDigits(poolUsers.length)} នាក់`;
+  $('eval-eligible-count').textContent = `គម្រោងអាចវាយតម្លៃបាន៖ ${toKhmerDigits(eligibleProjects.length)}`;
 
   // Deduplicated Evaluator Pool checkboxes (filtered by Campus if selected)
   $('evaluator-pool-grid').innerHTML = poolUsers
@@ -1508,7 +1553,7 @@ function renderEvaluatorCommitteeTab(round) {
 
         return `
           <tr>
-            <td>${idx + 1}</td>
+            <td>${toKhmerDigits(idx + 1)}</td>
             <td><span class="code-chip">${escapeHtml(p.code)}</span></td>
             <td>${escapeHtml(p.subjectKm)}</td>
             <td>${escapeHtml(p.mentorNameKm)}</td>
@@ -1542,12 +1587,12 @@ function renderEvaluatorCommitteeTab(round) {
       .map(
         (w, i) => `
         <tr>
-          <td>${i + 1}</td>
+          <td>${toKhmerDigits(i + 1)}</td>
           <td><strong>${escapeHtml(w.nameKm)}</strong> <span class="topic-en">${escapeHtml(w.nameEn)}</span></td>
           <td>${escapeHtml(w.subjectKm)}</td>
-          <td>${w.eval1Count}</td>
-          <td>${w.eval2Count}</td>
-          <td><span class="badge badge-primary">${w.totalClubs} ក្លឹប</span></td>
+          <td>${toKhmerDigits(w.eval1Count)}</td>
+          <td>${toKhmerDigits(w.eval2Count)}</td>
+          <td><span class="badge badge-primary">${toKhmerDigits(w.totalClubs)} ក្លឹប</span></td>
         </tr>`
       )
       .join('');
@@ -1584,10 +1629,10 @@ function renderSupportCommitteeTab(round) {
       .map(
         (m, idx) => `
         <tr>
-          <td>${idx + 1}</td>
+          <td>${toKhmerDigits(idx + 1)}</td>
           <td><strong>${escapeHtml(m.mentorNameKm)}</strong></td>
           <td>${escapeHtml(m.subjectKm)}</td>
-          <td><span class="badge badge-info">${m.clubCount} ក្លឹប</span></td>
+          <td><span class="badge badge-info">${toKhmerDigits(m.clubCount)} ក្លឹប</span></td>
           <td>
             <select class="input-control inline-select support-member-select" data-mentor-id="${escapeHtml(m.mentorId)}">
               <option value="">-- ជ្រើសរើសគណៈកម្មការជួយគាំទ្រ --</option>
@@ -1618,11 +1663,11 @@ function renderSupportCommitteeTab(round) {
           .map(
             (m, i) => `
             <tr>
-              <td>${rowIdx++}</td>
+              <td>${toKhmerDigits(rowIdx++)}</td>
               <td>${escapeHtml(m.mentorNameKm)}</td>
               <td>${escapeHtml(m.subjectKm)}</td>
-              <td style="text-align:center;">${m.clubCount}</td>
-              ${i === 0 ? `<td rowspan="${g.mentors.length}" class="group-total-cell">${g.totalClubs}</td>` : ''}
+              <td style="text-align:center;">${toKhmerDigits(m.clubCount)}</td>
+              ${i === 0 ? `<td rowspan="${g.mentors.length}" class="group-total-cell">${toKhmerDigits(g.totalClubs)}</td>` : ''}
               ${i === 0 ? `<td rowspan="${g.mentors.length}" class="group-support-cell">${escapeHtml(g.supportCommitteeName)}</td>` : ''}
             </tr>`
           )
@@ -1657,10 +1702,10 @@ function renderScoringView() {
   const passCount = matched.filter((p) => p.result === 'ជាប់').length;
   const failCount = matched.filter((p) => p.result === 'ធ្លាក់').length;
 
-  $('score-stat-total').textContent = toKhmerDigits(visible.length);
-  $('score-stat-done').textContent = toKhmerDigits(doneCount);
-  $('score-stat-pass').textContent = toKhmerDigits(passCount);
-  $('score-stat-fail').textContent = toKhmerDigits(failCount);
+  setCount($('score-stat-total'), visible.length);
+  setCount($('score-stat-done'), doneCount);
+  setCount($('score-stat-pass'), passCount);
+  setCount($('score-stat-fail'), failCount);
 
   const tbody = $('scoring-tbody');
   if (visible.length === 0) {
@@ -1677,14 +1722,14 @@ function renderScoringView() {
 
       const rankHtml =
         p.rank !== null
-          ? `<span class="rank-badge ${p.rank <= 3 ? 'rank-top' : ''}">#${p.rank}</span>`
+          ? `<span class="rank-badge ${p.rank <= 3 ? 'rank-top' : ''}">#${toKhmerDigits(p.rank)}</span>`
           : '<span class="text-muted">-</span>';
 
       const statusHtml = `<span class="badge ${getEvalStatusBadgeClass(p.evalStatus)}">${escapeHtml(p.evalStatus)}</span> ${renderPenaltyBadge(p)}`;
 
       const scoreAvgHtml =
         p.finalScore !== null
-          ? `<div><strong>${p.finalScore}</strong> <span class="topic-en">(មធ្យម ${p.rawAverage}${p.penalty ? ` - ${p.penalty}` : ''})</span></div>`
+          ? `<div><strong>${toKhmerDigits(p.finalScore)}</strong> <span class="topic-en">(មធ្យម ${toKhmerDigits(p.rawAverage)}${p.penalty ? ` - ${toKhmerDigits(p.penalty)}` : ''})</span></div>`
           : '<span class="text-muted">-</span>';
 
       const resultHtml =
@@ -1707,13 +1752,13 @@ function renderScoringView() {
             ${renderDriveLink(p)}
           </td>
           <td>${statusHtml}</td>
-          <td><span class="badge ${progClass}">${prog.label}</span></td>
+          <td><span class="badge ${progClass}">${toKhmerDigits(prog.label)}</span></td>
           <td>
-            <div><strong>${p.score1 !== null ? p.score1 : '-'}</strong></div>
+            <div><strong>${p.score1 !== null ? toKhmerDigits(p.score1) : '-'}</strong></div>
             <div class="topic-en">${escapeHtml(p.evaluator1Name || 'មិនទាន់ចាត់តាំង')}</div>
           </td>
           <td>
-            <div><strong>${p.score2 !== null ? p.score2 : '-'}</strong></div>
+            <div><strong>${p.score2 !== null ? toKhmerDigits(p.score2) : '-'}</strong></div>
             <div class="topic-en">${escapeHtml(p.evaluator2Name || 'មិនទាន់ចាត់តាំង')}</div>
           </td>
           <td>${scoreAvgHtml}</td>
@@ -1752,7 +1797,7 @@ function updateScoringLivePreview() {
     const form = computeThreePartTotals(activeThreePart, collectEvalFormPayload().items);
     if (form.answered > 0 && !form.isComplete) {
       box.className = 'completeness-bar badge-info';
-      box.textContent = `បានបំពេញ ${form.answered}/${form.count} សំណួរ — សូមបំពេញឱ្យគ្រប់ដើម្បីគណនាពិន្ទុសរុប និងរក្សាទុក។`;
+      box.textContent = `បានបំពេញ ${toKhmerDigits(form.answered)}/${toKhmerDigits(form.count)} សំណួរ — សូមបំពេញឱ្យគ្រប់ដើម្បីគណនាពិន្ទុសរុប និងរក្សាទុក។`;
       return;
     }
   }
@@ -1770,7 +1815,7 @@ function updateScoringLivePreview() {
     return;
   }
   box.className = `completeness-bar ${calc.result === 'ជាប់' ? 'badge-success' : calc.result ? 'badge-danger' : 'badge-info'}`;
-  box.textContent = `ការគណនាស្វ័យប្រវត្តិ៖ មធ្យមភាគ ${calc.rawAverage}${penaltyText} = ពិន្ទុចុងក្រោយ ${calc.finalScore} → លទ្ធផល៖ ${calc.result || EVAL_PENDING}`;
+  box.textContent = `ការគណនាស្វ័យប្រវត្តិ៖ មធ្យមភាគ ${toKhmerDigits(calc.rawAverage)}${toKhmerDigits(penaltyText)} = ពិន្ទុចុងក្រោយ ${toKhmerDigits(calc.finalScore)} → លទ្ធផល៖ ${calc.result || EVAL_PENDING}`;
 }
 
 function renderScoringEvaluationPanel() {
@@ -1857,10 +1902,10 @@ function syncRubricTotalsToInputs(source = 'items') {
   }
 
   if ($('rubric-book-badge')) {
-    $('rubric-book-badge').textContent = `${calc.bookTotal ?? 0} / 100`;
+    $('rubric-book-badge').textContent = toKhmerDigits(`${calc.bookTotal ?? 0} / 100`);
   }
   if ($('rubric-video-badge')) {
-    $('rubric-video-badge').textContent = `${calc.videoTotal ?? 0} / 100`;
+    $('rubric-video-badge').textContent = toKhmerDigits(`${calc.videoTotal ?? 0} / 100`);
   }
 
   if ((source === 'items' || source === 'category') && calc.combinedScore !== null) {
@@ -1877,7 +1922,7 @@ function renderThreePartRubric(rubric, values = {}) {
       return `
         <details class="rubric-accordion" open>
           <summary class="rubric-summary">
-            <span class="rubric-part-title">${escapeHtml(part.titleKm)} (${part.items.length} សំណួរ × ${max} = ${part.items.length * max} ពិន្ទុ)</span>
+            <span class="rubric-part-title">${escapeHtml(part.titleKm)} (${toKhmerDigits(part.items.length)} សំណួរ × ${toKhmerDigits(max)} = ${toKhmerDigits(part.items.length * max)} ពិន្ទុ)</span>
             <span id="eval3-badge-${part.key}" class="badge badge-primary"></span>
           </summary>
           <div class="rubric-grid rubric-grid-single">${part.items
@@ -1906,7 +1951,7 @@ function collectEvalFormPayload() {
 function syncThreePartTotals() {
   const calc = computeThreePartTotals(activeThreePart, collectEvalFormPayload().items);
   for (const part of calc.parts) {
-    $(`eval3-badge-${part.key}`).textContent = `${part.total} / 100 • ${part.answered}/${part.count}`;
+    $(`eval3-badge-${part.key}`).textContent = toKhmerDigits(`${part.total} / 100 • ${part.answered}/${part.count}`);
   }
   const slot = Number($('score-slot-select').value);
   const savedScore = activeScoringProject[`score${slot}`] ?? '';
@@ -2145,6 +2190,7 @@ function bindEvents() {
   });
 
   bindDashboardEvents();
+  initTooltips();
 
   // Sidebar navigation, desktop collapse & mobile drawer
   document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
@@ -2694,7 +2740,7 @@ function bindEvents() {
     const campus = $('committee-campus')?.value || '';
     const poolUsers = deduplicateUsersPool(state.users, campus);
     const visibleSelectedCount = poolUsers.filter((u) => state.selectedEvaluatorIds.has(u.id)).length;
-    $('eval-pool-count').textContent = `គណៈកម្មការ៖ ${visibleSelectedCount} / ${poolUsers.length} នាក់`;
+    $('eval-pool-count').textContent = `គណៈកម្មការ៖ ${toKhmerDigits(visibleSelectedCount)} / ${toKhmerDigits(poolUsers.length)} នាក់`;
   });
 
   $('eval-select-all-btn').addEventListener('click', () => {
