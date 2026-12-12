@@ -154,6 +154,7 @@ const state = {
   allProjects: [], // full list (normalized + ranked)
   supportAssignments: [],
   mentorReports: [],
+  mentorReportsLoaded: false,
   settings: null,
   activeView: 'dashboard',
   dashCampus: '',
@@ -208,6 +209,11 @@ function escapeHtml(str) {
 }
 
 function showToast(message, type = 'info') {
+  // M9: never announce "saved to Cloud" while the server has not confirmed it
+  if (type === 'success' && dbAdapter.pendingWrites > 0) {
+    message = `${message.replace(' លើ Cloud', '')} — 🕓 មិនទាន់ដល់ Cloud (រង់ចាំ Sync)`;
+    type = 'warning';
+  }
   const container = $('toast-container');
   const el = document.createElement('div');
   el.className = `toast toast-${type}`;
@@ -237,6 +243,11 @@ function setCloudSyncStatus(mode = 'saved', customText = '') {
 
   el.classList.remove('badge-sync-ok', 'badge-sync-saving', 'badge-sync-warn', 'badge-sync-offline');
 
+  if (dbAdapter.pendingWrites > 0 && (mode === 'saved' || mode === 'offline')) {
+    el.classList.add('badge-sync-warn');
+    el.textContent = '🕓 រក្សាទុកក្នុងម៉ាស៊ីន — មិនទាន់ដល់ Cloud';
+    return;
+  }
   if (!online || mode === 'offline') {
     el.classList.add('badge-sync-offline');
     el.textContent = customText || '📡 គ្មានអ៊ីនធឺណិត (Offline Queue)';
@@ -443,6 +454,8 @@ function syncBackupRestoreVisibility(user = state.user) {
 async function enterApp(user) {
   state.user = user;
   draftManager.setOwner(user.id);
+  state.mentorReportsLoaded = false;
+  dbAdapter.trackLeftoverWrites().catch((err) => console.warn('Pending writes check failed:', err));
   $('login-screen').classList.add('hidden');
   $('app-shell').classList.remove('hidden');
 
@@ -471,13 +484,12 @@ async function loadAllData(forceRefresh = false) {
     if (forceRefresh) {
       await dbAdapter.refreshAll();
     }
-    const [settings, rawAllProjects, visibleProjects, users, supportAssignments, mentorReports] = await Promise.all([
+    const [settings, rawAllProjects, visibleProjects, users, supportAssignments] = await Promise.all([
       dbAdapter.getSettings(false),
       dbAdapter.getCollection('projects', false),
       listProjectsForUser(state.user, false),
       canViewUsers(state.user) ? listUsers(false) : Promise.resolve([]),
       canManageCommittee(state.user) ? dbAdapter.getCollection('support', false) : Promise.resolve([]),
-      dbAdapter.getCollection('mentorReports', false),
     ]);
 
     state.settings = settings;
@@ -485,7 +497,11 @@ async function loadAllData(forceRefresh = false) {
     state.projects = visibleProjects.map(normalizeProjectRecord);
     state.users = users;
     state.supportAssignments = supportAssignments;
-    state.mentorReports = mentorReports || [];
+    // M10: reports carry photos, so they are loaded when the report page is opened
+    if (forceRefresh) {
+      state.mentorReportsLoaded = false;
+      if (state.activeView === 'mentor-report') await ensureMentorReports();
+    }
 
     // Default evaluator & support pools to all users on first load
     if (state.users.length > 0 && state.selectedEvaluatorIds.size === 0) {
@@ -502,7 +518,7 @@ async function loadAllData(forceRefresh = false) {
     if (canViewSettings(state.user)) renderSettingsView();
     if (canManageCommittee(state.user)) {
       renderCommitteeView();
-      renderReportsView();
+      if (state.activeView === 'reports') renderReportsView();
     }
     renderScoringView();
 
@@ -2452,8 +2468,11 @@ function bindEvents() {
   });
   $('project-form').addEventListener('change', scheduleProjectDraftSave);
 
+  let savingProject = false;
   $('project-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (savingProject) return; // a second click while saving would register the project twice
+    savingProject = true;
     setCloudSyncStatus('saving');
     try {
       const payload = {
@@ -2497,6 +2516,8 @@ function bindEvents() {
       } else {
         showToast(err.message, 'danger');
       }
+    } finally {
+      savingProject = false;
     }
   });
 
@@ -3036,6 +3057,14 @@ function bindEvents() {
     e.returnValue = '';
     return '';
   };
+  dbAdapter.onSyncChange(({ error }) => {
+    if (error) {
+      showToast(`Cloud បានបដិសេធការរក្សាទុកដែលរង់ចាំ (${error.code || error.message}) — សូម Refresh ហើយពិនិត្យទិន្នន័យ។`, 'danger');
+      setCloudSyncStatus('error');
+    } else {
+      setCloudSyncStatus(hasAnyUnsavedChanges() ? 'unsaved' : 'saved');
+    }
+  });
   window.addEventListener('offline', () => {
     setCloudSyncStatus('offline');
     showToast('គ្មានអ៊ីនធឺណិត — ការកែប្រែនឹងត្រូវរក្សាទុកក្នុង Offline Queue ដោយស្វ័យប្រវត្តិ', 'warning');
@@ -3319,7 +3348,9 @@ function renderReportsPreviewOnly() {
 
 // Report 2 and 9 page breaks depend on row heights, so measure again once late web fonts arrive
 document.fonts?.addEventListener('loadingdone', () => {
-  if (['report2', 'report9'].includes(state.activeReportTemplate)) renderReportsPreviewOnly();
+  if (state.activeView === 'reports' && ['report2', 'report9'].includes(state.activeReportTemplate)) {
+    renderReportsPreviewOnly();
+  }
 });
 
 // ==================== PHASE 2: MONTHLY MENTOR REPORT ====================
@@ -3528,9 +3559,34 @@ function loadMentorReportFormForSelection(skipDraftCheck = false) {
   renderMentorReportPreviewOnly();
 }
 
-function renderMentorReportView() {
+async function ensureMentorReports() {
+  if (state.mentorReportsLoaded) return true;
+  try {
+    state.mentorReports = (await dbAdapter.getCollection('mentorReports', false)) || [];
+    state.mentorReportsLoaded = true;
+    return true;
+  } catch (err) {
+    showToast(err.message || 'មិនអាចទាញរបាយការណ៍បានទេ', 'danger');
+    return false;
+  }
+}
+
+async function renderMentorReportView() {
   const sel = $('mr-project-select');
   if (!sel) return;
+  if (!state.mentorReportsLoaded) {
+    // No saving until the stored reports are here: a blank form must never overwrite a saved one
+    const buttons = [$('save-mentor-report-btn'), $('print-mentor-report-btn')].filter(Boolean);
+    buttons.forEach((b) => (b.disabled = true));
+    const preview = $('mentor-report-preview');
+    if (preview) preview.innerHTML = '<p class="text-muted" style="padding:20px;">⏳ កំពុងទាញរបាយការណ៍...</p>';
+    if (!(await ensureMentorReports())) {
+      if (preview) preview.innerHTML = '<p class="text-muted" style="padding:20px;">មិនអាចទាញរបាយការណ៍បានទេ — សូមបើកទំព័រនេះម្តងទៀត។</p>';
+      return;
+    }
+    buttons.forEach((b) => (b.disabled = false));
+    if (state.activeView !== 'mentor-report') return;
+  }
   const prevVal = sel.value;
   const list = state.projects;
   if (list.length === 0) {

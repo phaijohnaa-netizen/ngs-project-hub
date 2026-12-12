@@ -396,9 +396,32 @@ export async function saveProject(projectInput, user, settings, { base = null } 
   const updatedAt = new Date().toISOString();
   let saved;
 
+  const needsConnection = () =>
+    new Error('ត្រូវការអ៊ីនធឺណិត ដើម្បីពិនិត្យកុំឱ្យកូដគម្រោងជាន់គ្នា។ ទិន្នន័យព្រាងនៅរក្សាទុក — សូមចុច Save ម្តងទៀតពេលភ្ជាប់បានវិញ។');
+  const offline = () => !dbAdapter.isDemoMode && typeof navigator !== 'undefined' && navigator.onLine === false;
+  const checkedOnline = async (action) => {
+    if (offline()) throw needsConnection();
+    try {
+      return await action();
+    } catch (err) {
+      if (err.code === 'unavailable') throw needsConnection();
+      throw err;
+    }
+  };
+
   if (existing) {
     const write = { ...changes, updatedAt };
     if ('code' in write && !write.code) write.code = newCode();
+    const codeMoved =
+      ('code' in write && write.code !== existing.code) || ('campus' in write && write.campus !== existing.campus);
+    if (codeMoved) {
+      const taken = await checkedOnline(() =>
+        dbAdapter.isProjectCodeTaken(merged.campus, write.code || existing.code, existing.id)
+      );
+      if (taken) {
+        throw new Error(`កូដគម្រោង ${write.code || existing.code} មានគេប្រើរួចហើយ។ សូមចុច ↻ ដើម្បីបង្កើតកូដថ្មី។`);
+      }
+    }
     if (write.students) write.studentCount = write.students.length;
     if (write.evalStatus) {
       const evaluated = applyEvaluationRules(merged);
@@ -422,7 +445,8 @@ export async function saveProject(projectInput, user, settings, { base = null } 
       updatedAt,
     });
     record.isComplete = evaluateCompleteness(record).isComplete;
-    saved = await dbAdapter.saveDoc('projects', record);
+    // M11: the form's code comes from this browser's copy; a code taken meanwhile gets the next number
+    saved = await checkedOnline(() => dbAdapter.createProject(record));
   }
 
   // Layer 1: Clear local draft once confirmed saved

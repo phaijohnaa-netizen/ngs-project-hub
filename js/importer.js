@@ -480,6 +480,10 @@ export function getImportPermissionProblem(preview, user) {
  * Note: skipDuplicates defaults to false (soft warning only, allowing multi-club students).
  */
 export async function commitExcelImport(preview, { skipDuplicates = false, user } = {}) {
+  // New project codes are checked against the server, so a half-done offline import is never started
+  if (!isUsingDemoMode() && typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('ត្រូវការអ៊ីនធឺណិត ដើម្បីនាំចូល Excel។');
+  }
   const existingUsers = await dbAdapter.getCollection('users', true);
   // An account may have been added since the preview: use it instead of creating a second one
   const mentors = preview.mentors.map((m) => {
@@ -595,7 +599,7 @@ export async function commitExcelImport(preview, { skipDuplicates = false, user 
       continue;
     }
 
-    await dbAdapter.saveDoc('projects', {
+    const record = {
       id: generateId('prj'),
       createdAt: new Date().toISOString(),
       ...importFields,
@@ -603,7 +607,15 @@ export async function commitExcelImport(preview, { skipDuplicates = false, user 
       round: 'ជុំទី១',
       reportLink: row.reportLink,
       shortList: row.shortList,
-    });
+    };
+    if (!record.code) {
+      await dbAdapter.saveDoc('projects', record);
+    } else if (!(await dbAdapter.createProject(record, { keepCode: true }))) {
+      // Someone registered this code while the import was running
+      skippedProjects++;
+      skippedDuplicateCodes++;
+      continue;
+    }
     importedProjects++;
   }
 

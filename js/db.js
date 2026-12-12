@@ -687,6 +687,46 @@ function writeCloudLocalCache(name, data) {
   }
 }
 
+// M9: Firestore resolves a write only once the server has it, so offline the promise just waits
+const WRITE_ACK_TIMEOUT_MS = 5000;
+let queuedWrites = 0;
+let syncListener = null;
+
+/** Wait briefly for the server; a write still waiting is counted as queued and tracked until it is done. */
+async function settleWrite(write, { collections = [], offlineShortcut = true } = {}) {
+  const offline = offlineShortcut && typeof navigator !== 'undefined' && navigator.onLine === false;
+  let timer;
+  const queued = await Promise.race([
+    write.then(() => false),
+    new Promise((resolve) => {
+      timer = setTimeout(() => resolve(true), offline ? 0 : WRITE_ACK_TIMEOUT_MS);
+    }),
+  ]).finally(() => clearTimeout(timer));
+  if (!queued) return;
+
+  queuedWrites++;
+  syncListener?.({ pending: queuedWrites });
+  write.then(
+    () => {
+      queuedWrites--;
+      syncListener?.({ pending: queuedWrites });
+    },
+    (error) => {
+      // The server refused it: the cached copies show a change that was never stored
+      queuedWrites--;
+      for (const name of collections) {
+        memoryCache[name] = null;
+        try {
+          localStorage.removeItem(CLOUD_CACHE_KEYS[name]);
+        } catch {
+          // storage unavailable
+        }
+      }
+      syncListener?.({ pending: queuedWrites, error });
+    }
+  );
+}
+
 /**
  * Chunked Firestore writeBatch helper (chunks of 400 ops to stay safely under 500-op Firestore limit).
  */
@@ -700,7 +740,9 @@ async function commitChunkedBatch(ctx, operations = []) {
     for (const op of chunk) {
       batch.set(ctx.fsMod.doc(ctx.db, op.collectionName, op.docId), op.data, { merge: true });
     }
-    await batch.commit();
+    await settleWrite(batch.commit(), {
+      collections: Object.keys(FIRESTORE_COLLECTIONS).filter((n) => chunk.some((op) => op.collectionName === FIRESTORE_COLLECTIONS[n])),
+    });
     batchesCommitted++;
   }
   return { totalDocs: operations.length, batchesCommitted };
@@ -782,6 +824,116 @@ export const dbAdapter = {
     secondaryAuthCtx = null;
   },
 
+  /** Writes made here that the server has not confirmed yet. */
+  get pendingWrites() {
+    return queuedWrites;
+  },
+
+  onSyncChange(listener) {
+    syncListener = listener;
+  },
+
+  /** Writes queued before the page was reloaded are still waiting in Firestore's disk queue. */
+  async trackLeftoverWrites() {
+    if (isUsingDemoMode()) return;
+    const ctx = await initFirebaseIfConfigured();
+    if (!ctx?.fsMod.waitForPendingWrites) return;
+    await settleWrite(ctx.fsMod.waitForPendingWrites(ctx.db), { offlineShortcut: false });
+  },
+
+  /**
+   * M11: create a project whose code no other project of the campus has. With `keepCode` a taken code
+   * returns null; otherwise the next free number is used. Cloud mode needs a connection: the new document
+   * id is built from campus + code and claimed in a transaction, so two people cannot both get it.
+   */
+  async createProject(record, { keepCode = false } = {}) {
+    const campusKey = (c) => normalizeText(c).toUpperCase();
+    const codeKey = (c) => normalizeText(c).toUpperCase();
+    const campus = campusKey(record.campus);
+    const [, prefix = '', digits = ''] = String(record.code).match(/^(.*?)(\d*)$/) || [];
+    const codeAt = (step) =>
+      step === 0 ? record.code : `${prefix}${String((Number(digits) || 0) + step).padStart(2, '0')}`;
+
+    if (isUsingDemoMode()) {
+      const list = await this.getCollection('projects', true);
+      const taken = new Set(list.filter((p) => campusKey(p.campus) === campus).map((p) => codeKey(p.code)));
+      let step = 0;
+      while (taken.has(codeKey(codeAt(step)))) {
+        if (keepCode) return null;
+        step++;
+      }
+      return this.saveDoc('projects', { ...record, code: codeAt(step) });
+    }
+
+    for (let step = 0; step < 200; step++) {
+      const code = codeAt(step);
+      // Projects saved before this rule have random ids, so the code is also looked up on the server
+      if (await this.isProjectCodeTaken(campus, code)) {
+        if (keepCode) return null;
+        continue;
+      }
+      const ctx = await initFirebaseIfConfigured();
+      const baseId = `prj_code_${campus}_${encodeURIComponent(codeKey(code))}`;
+      for (let n = 1; n <= 20; n++) {
+        const id = n === 1 ? baseId : `${baseId}__${n}`;
+        // A deleted project can leave mentor reports under its id; a new project must not inherit them
+        const reports = await ctx.fsMod.getDocsFromServer(
+          ctx.fsMod.query(
+            ctx.fsMod.collection(ctx.db, FIRESTORE_COLLECTIONS.mentorReports),
+            ctx.fsMod.where('projectId', '==', id)
+          )
+        );
+        if (reports.docs.length > 0) continue;
+
+        const data = { ...record, id, code };
+        const ref = ctx.fsMod.doc(ctx.db, FIRESTORE_COLLECTIONS.projects, id);
+        const holder = await ctx.fsMod.runTransaction(ctx.db, async (tx) => {
+          const snap = await tx.get(ref);
+          if (snap.exists()) return snap.data();
+          tx.set(ref, data);
+          return null;
+        }).catch(async (err) => {
+          // The rules may answer "denied" instead of retrying when the id was taken a moment ago
+          const snap = err.code === 'permission-denied' ? await ctx.fsMod.getDoc(ref) : null;
+          if (snap?.exists()) return snap.data();
+          throw err;
+        });
+        if (!holder) {
+          if (memoryCache.projects) {
+            memoryCache.projects.push(data);
+            writeCloudLocalCache('projects', memoryCache.projects);
+          }
+          return structuredClone(data);
+        }
+        // Someone else just took this code; an id whose project was renamed since is simply skipped
+        if (campusKey(holder.campus) === campus && codeKey(holder.code) === codeKey(code)) break;
+      }
+      if (keepCode) return null;
+    }
+    throw new Error('មិនអាចបង្កើតកូដគម្រោងដែលមិនជាន់គ្នាបានទេ។ សូមផ្ទុកទំព័រឡើងវិញ រួចព្យាយាមម្តងទៀត។');
+  },
+
+  /** Read from the server: does another project of this campus use the code? */
+  async isProjectCodeTaken(campus, code, excludeId = null) {
+    const key = (v) => normalizeText(v).toUpperCase();
+    let projects;
+    if (isUsingDemoMode()) {
+      projects = await this.getCollection('projects', true);
+    } else {
+      const ctx = await initFirebaseIfConfigured();
+      const snap = await ctx.fsMod.getDocsFromServer(
+        ctx.fsMod.query(
+          ctx.fsMod.collection(ctx.db, FIRESTORE_COLLECTIONS.projects),
+          ctx.fsMod.where('code', '==', code)
+        )
+      );
+      projects = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+    }
+    return projects.some(
+      (p) => p.id !== excludeId && key(p.campus) === key(campus) && key(p.code) === key(code)
+    );
+  },
+
   async getFirebaseAuth() {
     if (isUsingDemoMode()) return null;
     const ctx = await initFirebaseIfConfigured();
@@ -856,7 +1008,10 @@ export const dbAdapter = {
     const cleanRecord = { ...record };
     if (collectionName === 'users') delete cleanRecord.passcode;
 
-    await ctx.fsMod.setDoc(ctx.fsMod.doc(ctx.db, fsColName, cleanRecord.id), cleanRecord, { merge: true });
+    await settleWrite(
+      ctx.fsMod.setDoc(ctx.fsMod.doc(ctx.db, fsColName, cleanRecord.id), cleanRecord, { merge: true }),
+      { collections: [collectionName] }
+    );
     if (memoryCache[collectionName]) {
       const idx = memoryCache[collectionName].findIndex((i) => i.id === cleanRecord.id);
       if (idx >= 0) memoryCache[collectionName][idx] = cleanRecord;
@@ -912,7 +1067,9 @@ export const dbAdapter = {
     delete cleanFields.id;
     if (collectionName === 'users') delete cleanFields.passcode;
 
-    await ctx.fsMod.setDoc(ctx.fsMod.doc(ctx.db, fsColName, docId), cleanFields, { merge: true });
+    await settleWrite(ctx.fsMod.setDoc(ctx.fsMod.doc(ctx.db, fsColName, docId), cleanFields, { merge: true }), {
+      collections: [collectionName],
+    });
 
     let merged = { id: docId, ...cleanFields };
     if (memoryCache[collectionName]) {
@@ -979,7 +1136,7 @@ export const dbAdapter = {
 
     const ctx = await initFirebaseIfConfigured();
     const fsColName = FIRESTORE_COLLECTIONS[collectionName] || collectionName;
-    await ctx.fsMod.deleteDoc(ctx.fsMod.doc(ctx.db, fsColName, docId));
+    await settleWrite(ctx.fsMod.deleteDoc(ctx.fsMod.doc(ctx.db, fsColName, docId)), { collections: [collectionName] });
     if (memoryCache[collectionName]) {
       memoryCache[collectionName] = memoryCache[collectionName].filter((i) => i.id !== docId);
       writeCloudLocalCache(collectionName, memoryCache[collectionName]);
@@ -1051,7 +1208,10 @@ export const dbAdapter = {
     }
 
     const ctx = await initFirebaseIfConfigured();
-    await ctx.fsMod.setDoc(ctx.fsMod.doc(ctx.db, FIRESTORE_COLLECTIONS.settings, 'registration'), record, { merge: true });
+    await settleWrite(
+      ctx.fsMod.setDoc(ctx.fsMod.doc(ctx.db, FIRESTORE_COLLECTIONS.settings, 'registration'), record, { merge: true }),
+      { collections: ['settings'] }
+    );
     memoryCache.settings = record;
     writeCloudLocalCache('settings', record);
     return structuredClone(record);
@@ -1059,14 +1219,15 @@ export const dbAdapter = {
 
   async refreshAll() {
     clearMemoryCache();
-    const [users, projects, settings, support, mentorReports] = await Promise.all([
+    // Mentor reports carry photos: only drop the copy, so the report page reads them again when opened
+    if (!isUsingDemoMode()) localStorage.removeItem(CLOUD_CACHE_KEYS.mentorReports);
+    const [users, projects, settings, support] = await Promise.all([
       this.getCollection('users', true),
       this.getCollection('projects', true),
       this.getSettings(true),
       this.getCollection('support', true),
-      this.getCollection('mentorReports', true),
     ]);
-    return { users, projects, settings, support, mentorReports };
+    return { users, projects, settings, support };
   },
 };
 
