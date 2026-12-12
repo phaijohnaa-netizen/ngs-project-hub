@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="css/print.css?v=2026-12-12.1" />
   <link rel="stylesheet" href="css/floating.css?v=2026-12-12.1" media="screen" />
   <!-- SheetJS (xlsx) CDN for Official Excel Import & Sample Template -->
-  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT" crossorigin="anonymous"></script>
 </head>
 <body>
   <!-- ==================== LOGIN SCREEN ==================== -->
@@ -28,7 +28,7 @@
         <p class="muol-heading login-hero-subtitle-km">ប្រព័ន្ធគ្រប់គ្រងការងារគម្រោងសាលារៀនជំនាន់ថ្មី</p>
         <div class="login-hero-badges">
           <span class="badge login-campus-badge">🏫 វិទ្យាល័យបឹងត្របែក (BT) &amp; វិទ្យាល័យព្រះយុគន្ធរ (YK)</span>
-          <span id="login-mode-badge" class="badge badge-gold">Local Demo Mode</span>
+          <span id="login-mode-badge" class="badge badge-gold">Firebase Cloud (ngs-project-hub)</span>
         </div>
       </div>
 
@@ -52,7 +52,8 @@
           </button>
         </form>
 
-        <div class="demo-accounts-box">
+        <!-- Shown only on a local development address (see bindEvents in js/app.js) -->
+        <div id="demo-accounts-box" class="demo-accounts-box hidden">
           <button type="button" id="offline-mode-btn" class="btn btn-outline btn-sm btn-block" style="margin-bottom:10px;">
             🔌 ចូលប្រើសាកល្បង (Local Offline Mode)
           </button>
@@ -1508,7 +1509,7 @@
        Add new js/ modules to the list below. -->
   <script>
     (() => {
-      const APP_VERSION = '2026-12-12.11';
+      const APP_VERSION = '2026-12-12.12';
       const modules = [
         'app', 'auth', 'constants', 'db', 'evaluators', 'firebase-config',
         'importer', 'khmer-date', 'projects', 'reports', 'rubrics', 'scoring', 'ui-effects',

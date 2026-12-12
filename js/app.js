@@ -243,7 +243,7 @@ function setCloudSyncStatus(mode = 'saved', customText = '') {
 
   el.classList.remove('badge-sync-ok', 'badge-sync-saving', 'badge-sync-warn', 'badge-sync-offline');
 
-  if (dbAdapter.pendingWrites > 0 && (mode === 'saved' || mode === 'offline')) {
+  if (dbAdapter.pendingWrites > 0 && ['saved', 'offline', 'idle'].includes(mode)) {
     el.classList.add('badge-sync-warn');
     el.textContent = '🕓 រក្សាទុកក្នុងម៉ាស៊ីន — មិនទាន់ដល់ Cloud';
     return;
@@ -269,6 +269,10 @@ function setCloudSyncStatus(mode = 'saved', customText = '') {
     return;
   }
   el.classList.add('badge-sync-ok');
+  if (mode === 'idle') {
+    el.textContent = '✅ រួចរាល់'; // nothing was written, so do not claim a save
+    return;
+  }
   el.textContent =
     customText ||
     (demo
@@ -316,20 +320,55 @@ function renderDraftFailedBanner(elId) {
   );
 }
 
+/** Status badge after something was cancelled or discarded. */
+function showIdleSyncStatus() {
+  setCloudSyncStatus(hasAnyUnsavedChanges() ? 'unsaved' : 'idle');
+}
+
+const modalSnapshots = new Map();
+
+function snapshotModalFields(id) {
+  return JSON.stringify(
+    Array.from($(id)?.querySelectorAll('input, select, textarea') || [], (el) =>
+      el.type === 'checkbox' ? el.checked : el.value
+    )
+  );
+}
+
+function hasUnsavedModalEdits(id) {
+  if (id === 'project-modal') return state.dirtyKeys.has('project');
+  if (id === 'scoring-modal') return state.dirtyKeys.has('scoring');
+  if (id === 'user-modal' || id === 'drive-link-modal') return modalSnapshots.get(id) !== snapshotModalFields(id);
+  if (id === 'user-settings-modal') {
+    return Boolean(
+      pendingPhoto ||
+        ['settings-current-password', 'settings-new-password', 'settings-confirm-password'].some((f) => $(f).value)
+    );
+  }
+  return false;
+}
+
 function openModal(id) {
   $(id)?.classList.remove('hidden');
+  modalSnapshots.set(id, snapshotModalFields(id));
 }
 
 function closeModal(id) {
   $(id)?.classList.add('hidden');
+  // Never leave typed passwords behind in the closed modal
+  if (id === 'user-settings-modal') resetPasswordForm();
   if (id === 'project-modal' || id === 'scoring-modal') {
     clearTimeout(state.projectDraftTimer);
     clearTimeout(state.scoringDraftTimer);
     state.dirtyKeys.delete(id === 'project-modal' ? 'project' : 'scoring');
-    if (typeof navigator === 'undefined' || navigator.onLine) {
-      setCloudSyncStatus('saved', isUsingDemoMode() ? '✅ Local Offline រួចរាល់' : '✅ បានរក្សាទុកលើ Cloud រួចរាល់');
-    }
+    showIdleSyncStatus();
   }
+}
+
+/** For accidental closes (backdrop click, Escape): ask first when edits would be lost. */
+function requestCloseModal(id) {
+  if (hasUnsavedModalEdits(id) && !confirm('មានការកែប្រែមិនទាន់រក្សាទុក។ បិទផ្ទាំងនេះដោយមិនរក្សាទុកមែនទេ?')) return;
+  closeModal(id);
 }
 
 function formatDateTime(iso) {
@@ -1255,6 +1294,7 @@ function openProjectModal(project = null, skipDraftCheck = false) {
         () => {
           draftManager.clearDraft(state.activeProjectDraftKey);
           openProjectModal(state.activeProjectOriginal, true);
+          showIdleSyncStatus();
           showToast('បានលុបទិន្នន័យព្រាងរួចរាល់!', 'info');
         }
       );
@@ -2193,6 +2233,7 @@ function openScoringModal(project) {
             draftManager.clearDraft(state.activeScoringDraftKey);
             state.dirtyKeys.delete('scoring');
             syncSlotInputs(true);
+            showIdleSyncStatus();
             showToast('បានលុបព្រាងពិន្ទុរួចរាល់!', 'info');
           }
         );
@@ -2231,6 +2272,15 @@ function bindEvents() {
     btn.textContent = show ? '🙈' : '👁';
     btn.setAttribute('aria-pressed', String(show));
   });
+
+  // Demo logins are a development shortcut; the live site never shows them
+  if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+    $('demo-accounts-box')?.classList.remove('hidden');
+  } else {
+    $('demo-accounts-box')?.remove();
+    // A leftover offline flag would mislabel the live login screen; stored offline data is untouched
+    if (!getCurrentUser()) setOfflineModeForced(false);
+  }
 
   // Login form (Firebase Auth in Cloud Mode, or Local Offline Mode) & fallback button
   $('login-form').addEventListener('submit', async (e) => {
@@ -2459,6 +2509,7 @@ function bindEvents() {
     if (e.target.classList.contains('remove-student-btn')) {
       e.target.closest('[data-student-row]')?.remove();
       refreshStudentRowLabelsAndPreview();
+      scheduleProjectDraftSave();
     }
   });
 
@@ -3312,9 +3363,21 @@ function bindEvents() {
     btn.addEventListener('click', () => closeModal(btn.dataset.close));
   });
   document.querySelectorAll('.modal').forEach((modal) => {
-    modal.addEventListener('click', (e) => {
-      if (e.target === modal) modal.classList.add('hidden');
+    // A text selection dragged out of the dialog must not count as a backdrop click
+    let pressedOnBackdrop = false;
+    modal.addEventListener('mousedown', (e) => {
+      pressedOnBackdrop = e.target === modal;
     });
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal && pressedOnBackdrop) requestCloseModal(modal.id);
+    });
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.repeat || e.isComposing) return;
+    const top = Array.from(document.querySelectorAll('.modal:not(.hidden)')).pop();
+    if (!top) return;
+    e.preventDefault();
+    requestCloseModal(top.id);
   });
 }
 
@@ -3547,6 +3610,7 @@ function loadMentorReportFormForSelection(skipDraftCheck = false) {
           draftManager.clearDraft(state.activeMentorReportDraftKey);
           state.dirtyKeys.delete('mentorReport');
           loadMentorReportFormForSelection(true);
+          showIdleSyncStatus();
           showToast('បានលុបព្រាងរបាយការណ៍រួចរាល់!', 'info');
         }
       );
@@ -3814,11 +3878,6 @@ async function saveProfilePhoto(photo) {
 
 function bindUserSettingsEvents() {
   $('user-settings-btn').addEventListener('click', openUserSettings);
-  // Never leave typed passwords behind in the closed modal
-  $('user-settings-modal').addEventListener('click', (e) => {
-    if (e.target === e.currentTarget || e.target.closest('.modal-close')) resetPasswordForm();
-  });
-
   $('settings-photo-file').addEventListener('change', (e) => {
     const file = e.target.files?.[0];
     $('settings-photo-url').value = '';
