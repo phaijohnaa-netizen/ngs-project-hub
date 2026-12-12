@@ -46,8 +46,9 @@ service cloud.firestore {
       return hasProfile() ? get(userPath(profileId())).data.get('role', '') : '';
     }
 
+    // The address alone is not proof: anyone can register an unverified password account with it
     function isSystemOwnerEmail() {
-      return isSignedIn() && request.auth.token.email == 'phaijohnaa@gmail.com';
+      return hasVerifiedEmail() && request.auth.token.email == 'phaijohnaa@gmail.com';
     }
 
     function isSystemAdmin() {
@@ -120,30 +121,170 @@ service cloud.firestore {
     }
 
     // ==================== PROJECTS COLLECTION (ngs_projects) ====================
+    // Each role may change only the fields its screens write. A new project field must be added here too.
+
+    // Fields the project form owns (mentorId is separate: a mentor can never reassign a project)
+    function projectFormFields() {
+      return ['campus', 'round', 'module', 'code', 'subjectKm', 'subjectEn', 'mentorNameKm', 'mentorNameEn',
+              'mentorGender', 'mentorPhone', 'topicKm', 'topicEn', 'projectType', 'students', 'reportLink',
+              'updatedAt', 'studentCount', 'isComplete'];
+    }
+
+    function projectAllFields() {
+      return projectFormFields().concat([
+        'id', 'mentorId', 'createdAt', 'order', 'shortList', 'evalStatus', 'penalty',
+        'evaluator1Id', 'evaluator1Name', 'evaluator2Id', 'evaluator2Name',
+        'supportCommitteeId', 'supportCommitteeName',
+        'score1', 'comment1', 'rubric1', 'evalForm1',
+        'score2', 'comment2', 'rubric2', 'evalForm2',
+        'rawAverage', 'finalScore', 'result', 'rank']);
+    }
+
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // The stored `id` field, when written, must be the document's own id
+    function keepsDocId(projectId) {
+      return !changedKeys().hasAny(['id']) || request.resource.data.id == projectId;
+    }
+
+    // ----- Mentor -----
+    // A new project from a mentor carries no scores, committee, penalty or approval
+    function isCleanNewMentorProject(projectId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(projectAllFields())
+          && d.get('id', projectId) == projectId
+          && d.get('evalStatus', 'រង់ចាំពិនិត្យ') == 'រង់ចាំពិនិត្យ'
+          && d.get('shortList', 'រង់ចាំពិនិត្យ') == 'រង់ចាំពិនិត្យ'
+          && d.get('penalty', 0) == 0
+          && d.get('score1', null) == null && d.get('score2', null) == null
+          && d.get('rawAverage', null) == null && d.get('finalScore', null) == null
+          && d.get('rank', null) == null && d.get('result', '') == ''
+          && d.get('comment1', '') == '' && d.get('comment2', '') == ''
+          && d.get('rubric1', null) == null && d.get('rubric2', null) == null
+          && d.get('evalForm1', null) == null && d.get('evalForm2', null) == null
+          && d.get('evaluator1Id', '') == '' && d.get('evaluator1Name', '') == ''
+          && d.get('evaluator2Id', '') == '' && d.get('evaluator2Name', '') == ''
+          && d.get('supportCommitteeId', '') == '' && d.get('supportCommitteeName', '') == '';
+    }
+
+    // ----- Evaluator -----
+    function hasScore(d, key) {
+      return d.get(key, null) != null && d.get(key, null) != '';
+    }
+
+    // The penalty the app derives from what is already stored (an evaluator cannot choose one)
+    function storedPenalty() {
+      return resource.data.get('penalty', 0) > 0
+        ? resource.data.get('penalty', 0)
+        : (resource.data.get('evalStatus', '') == 'វាយតម្លៃដក២០ពិន្ទុ' ? 20 : 0);
+    }
+
+    function near(a, b) {
+      return math.abs(a - b) <= 0.011;
+    }
+
+    // rawAverage, finalScore and result must follow from the two scores, the penalty and the status
+    function hasConsistentTotals() {
+      let d = request.resource.data;
+      let has1 = hasScore(d, 'score1');
+      let has2 = hasScore(d, 'score2');
+      let mean = has1 && has2 ? (float(d.score1) + float(d.score2)) / 2
+                              : (has1 ? float(d.score1) : float(d.score2));
+      let status = d.get('evalStatus', '');
+      let rejected = status == 'មិនអាចវាយតម្លៃបាន';
+      let ready = status == 'វាយតម្លៃបាន' || status == 'វាយតម្លៃដក២០ពិន្ទុ';
+      let net = mean - storedPenalty();
+      return near(d.rawAverage, mean)
+          && (rejected
+                ? d.finalScore == null && d.result == 'ធ្លាក់'
+                : near(d.finalScore, net > 0 ? net : 0)
+                  && d.result == (ready ? (d.finalScore >= 50 ? 'ជាប់' : 'ធ្លាក់') : ''));
+    }
+
+    // Only the assigned slot's own score fields, plus the totals derived from them
+    function isValidScoreSubmission(slot) {
+      let d = request.resource.data;
+      let score = d.get('score' + slot, null);
+      return changedKeys().hasOnly([
+               'score' + slot, 'comment' + slot, 'rubric' + slot, 'evalForm' + slot,
+               'rawAverage', 'finalScore', 'result', 'penalty', 'updatedAt'])
+          && score is number && score >= 0 && score <= 100
+          && d.get('comment' + slot, '') is string
+          && (!changedKeys().hasAny(['penalty']) || d.penalty == storedPenalty())
+          && hasConsistentTotals();
+    }
+
+    // Slot the signed-in user is assigned to on this project ('' = none, or it is their own project)
+    function evaluatorSlot(me) {
+      return resource.data.get('mentorId', '') == me ? ''
+        : (resource.data.get('evaluator1Id', '') == me ? '1'
+        : (resource.data.get('evaluator2Id', '') == me ? '2' : ''));
+    }
+
+    // ----- Project Lead / Vice-Admin -----
+    // Known fields only, and on their own mentored project they may clear scores but never enter them
+    function isValidManagerUpdate(me) {
+      return changedKeys().hasOnly(projectAllFields())
+          && (resource.data.get('mentorId', '') != me
+              || (request.resource.data.get('score1', null) in [null, resource.data.get('score1', null)]
+                  && request.resource.data.get('score2', null) in [null, resource.data.get('score2', null)]
+                  && request.resource.data.get('comment1', '') in ['', resource.data.get('comment1', '')]
+                  && request.resource.data.get('comment2', '') in ['', resource.data.get('comment2', '')]
+                  && request.resource.data.get('rubric1', null) in [null, resource.data.get('rubric1', null)]
+                  && request.resource.data.get('rubric2', null) in [null, resource.data.get('rubric2', null)]
+                  && request.resource.data.get('evalForm1', null) in [null, resource.data.get('evalForm1', null)]
+                  && request.resource.data.get('evalForm2', null) in [null, resource.data.get('evalForm2', null)]));
+    }
+
+    // ----- Allowed writes -----
+    // Firestore stops a request after 1000 expressions, so the profile id and role are resolved once here
+    function roleOf(me) {
+      return exists(userPath(me)) ? get(userPath(me)).data.get('role', '') : null;
+    }
+
+    // System Admin, Project Lead, Vice-Admin can create projects;
+    // Mentors can create ONLY their own unscored projects while registration is open
+    function canCreateProject(projectId) {
+      let me = profileId();
+      let role = roleOf(me);
+      let owner = isSystemOwnerEmail();
+      let d = request.resource.data;
+      return ((owner || role == 'system_admin') && d.get('id', projectId) == projectId)
+          || ((role == 'project_lead' || role == 'vice_admin')
+              && d.keys().hasOnly(projectAllFields())
+              && d.get('id', projectId) == projectId)
+          || ((owner || role != null) && isRegistrationOpen() && d.mentorId == me
+              && isCleanNewMentorProject(projectId));
+    }
+
+    // System Admin: any field (restore / import). Everyone else: only the fields of their role
+    function canUpdateProject() {
+      let me = profileId();
+      let role = roleOf(me);
+      let owner = isSystemOwnerEmail();
+      let registered = owner || role != null;
+      let slot = evaluatorSlot(me);
+      return owner || role == 'system_admin'
+          || ((role == 'project_lead' || role == 'vice_admin') && isValidManagerUpdate(me))
+          // Mentor: registration details of their own project while registration is open
+          || (registered && resource.data.mentorId == me && isRegistrationOpen()
+              && changedKeys().hasOnly(projectFormFields()))
+          // Assigned Evaluator 1 / 2: own score only, never on a mentored project
+          || (registered && slot != '' && isValidScoreSubmission(slot));
+    }
+
     match /ngs_projects/{projectId} {
       // Registered users can read projects (mentors filter client-side + duplicate check needs campus list)
       allow read: if isRegistered();
 
-      // System Admin, Project Lead, Vice-Admin can create/edit projects;
-      // Mentors can create/edit ONLY their own mentored projects while registration is open
-      allow create: if isCommitteeManager()
-                    || (isRegistered() && isRegistrationOpen() && request.resource.data.mentorId == profileId());
+      allow create: if canCreateProject(projectId);
 
-      allow update: if isCommitteeManager()
-                    || (isRegistered() && isRegistrationOpen() && resource.data.mentorId == profileId())
-                    || (
-                      // Assigned Evaluator 1 or Evaluator 2 can submit scores/comments (never on own mentored project)
-                      isRegistered()
-                      && resource.data.mentorId != profileId()
-                      && (resource.data.evaluator1Id == profileId() || resource.data.evaluator2Id == profileId())
-                    );
+      allow update: if keepsDocId(projectId) && canUpdateProject();
 
-      // Destructive deletes: system_admin, or project_lead/vice_admin for individual records,
-      // or mentor on their own project while registration is open
-      allow delete: if isSystemAdmin()
-                    || isProjectLead()
-                    || isViceAdmin()
-                    || (isRegistered() && isRegistrationOpen() && resource.data.mentorId == profileId());
+      // Every delete needs a full backup first, so only the roles that can make one may delete
+      allow delete: if isSystemAdmin() || isProjectLead();
     }
 
     // ==================== SETTINGS COLLECTION (ngs_settings) ====================
@@ -172,8 +313,8 @@ service cloud.firestore {
                         && resource.data.mentorId == profileId()
                         && request.resource.data.mentorId == profileId());
 
-      // App never deletes reports; restrict to committee managers
-      allow delete: if isCommitteeManager();
+      // Reports are only deleted together with their project, after a full backup
+      allow delete: if isSystemAdmin() || isProjectLead();
     }
 
     // ==================== SUPPORT COMMITTEE COLLECTION (ngs_support) ====================
