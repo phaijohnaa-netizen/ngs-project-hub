@@ -368,6 +368,11 @@ function populateDropdowns() {
   ).join('');
 }
 
+/** Asked after the automatic backup download, before anything is deleted. */
+function confirmBackupSaved(filename) {
+  return confirm(`បានទាញយក Backup៖ ${filename}\nសូមពិនិត្យថាឯកសារនេះមាននៅក្នុង Downloads។\nចុច OK ដើម្បីលុប ឬ Cancel ដើម្បីបោះបង់។`);
+}
+
 // ==================== AUTH & SHELL INIT ====================
 function updateModeBadges() {
   const demo = isUsingDemoMode();
@@ -2322,7 +2327,7 @@ function bindEvents() {
     if (action === 'delete-project') {
       if (!confirm(`តើអ្នកពិតជាចង់លុបគម្រោង ${proj.code} មែនទេ?`)) return;
       try {
-        await deleteProject(proj.id, state.user, state.settings);
+        await deleteProject(proj.id, state.user, state.settings, { confirmBackup: confirmBackupSaved });
         await loadAllData(false);
         showToast(`បានលុបគម្រោង ${proj.code}`, 'success');
       } catch (err) {
@@ -2474,7 +2479,7 @@ function bindEvents() {
     if (action === 'delete-user') {
       if (!confirm(`តើអ្នកពិតជាចង់លុបគណនី ${target.nameKm} មែនទេ?`)) return;
       try {
-        await deleteUser(target.id, state.user);
+        await deleteUser(target.id, state.user, { confirmBackup: confirmBackupSaved });
         await loadAllData(false);
         showToast(`បានលុបគណនី ${target.nameKm}`, 'success');
       } catch (err) {
@@ -2547,7 +2552,7 @@ function bindEvents() {
     try {
       const res = await exportFullBackupJson(state.user);
       showToast(
-        `បានទាញយក ${res.filename} (${res.counts.projects} គម្រោង, ${res.counts.users} គណនី, ${res.counts.evaluations} ការវាយតម្លៃ)`,
+        `បានទាញយក ${res.filename} (${res.counts.projects} គម្រោង, ${res.counts.users} គណនី, ${res.counts.evaluations} ការវាយតម្លៃ, ${res.counts.mentorReports} របាយការណ៍ប្រចាំខែ)`,
         'success'
       );
     } catch (err) {
@@ -2574,7 +2579,8 @@ function bindEvents() {
           <strong>${parsed.counts.projects}</strong> គម្រោង •
           <strong>${parsed.counts.users}</strong> គណនី •
           <strong>${parsed.counts.evaluations}</strong> ការវាយតម្លៃ •
-          <strong>${parsed.counts.support}</strong> គណៈកម្មការជួយគាំទ្រ
+          <strong>${parsed.counts.support}</strong> គណៈកម្មការជួយគាំទ្រ •
+          <strong>${parsed.counts.mentorReports}</strong> របាយការណ៍ប្រចាំខែ
           ${parsed.counts.hasSettings ? '• <strong>ការកំណត់ប្រព័ន្ធ</strong>' : ''}
         </div>
       `;
@@ -2598,7 +2604,7 @@ function bindEvents() {
     const c = state.pendingRestoreBackup.counts;
     if (
       !confirm(
-        `តើអ្នកពិតជាចង់ស្តារទិន្នន័យពី Backup (${c.projects} គម្រោង, ${c.users} គណនី, ${c.support} គាំទ្រ) មែនទេ?`
+        `តើអ្នកពិតជាចង់ស្តារទិន្នន័យពី Backup (${c.projects} គម្រោង, ${c.users} គណនី, ${c.support} គាំទ្រ, ${c.mentorReports} របាយការណ៍ប្រចាំខែ) មែនទេ?`
       )
     ) {
       return;
@@ -2611,7 +2617,7 @@ function bindEvents() {
       await loadAllData(true);
       setCloudSyncStatus('saved');
       showToast(
-        `ស្តារទិន្នន័យជោគជ័យ៖ ${res.projectsRestored} គម្រោង, ${res.usersRestored} គណនី, ${res.supportRestored} គាំទ្រ!`,
+        `ស្តារទិន្នន័យជោគជ័យ៖ ${res.projectsRestored} គម្រោង, ${res.usersRestored} គណនី, ${res.supportRestored} គាំទ្រ, ${res.mentorReportsRestored} របាយការណ៍ប្រចាំខែ!`,
         'success'
       );
     } catch (err) {
@@ -3142,15 +3148,10 @@ function bindEvents() {
   $('cleanup-confirm-check')?.addEventListener('change', () => updateCleanupModalUI());
   $('cleanup-confirm-text')?.addEventListener('input', () => updateCleanupModalUI());
 
-  $('cleanup-backup-btn')?.addEventListener('click', () => {
+  $('cleanup-backup-btn')?.addEventListener('click', async () => {
     try {
-      const filename = exportFullExcelWorkbook(
-        state.allProjects,
-        state.users,
-        state.supportAssignments,
-        { ...state.reportSettings, projectType: '' } // a backup is never narrowed by the report type filter
-      );
-      showToast(`បានទាញយកឯកសារ Backup (${filename}) រួចរាល់!`, 'success');
+      const res = await exportFullBackupJson(state.user);
+      showToast(`បានទាញយកឯកសារ Backup (${res.filename}) រួចរាល់!`, 'success');
     } catch (err) {
       showToast(err.message, 'danger');
     }
@@ -3173,6 +3174,7 @@ function bindEvents() {
           round: showFilters ? $('cleanup-round').value : '',
           confirmChecked: $('cleanup-confirm-check').checked,
           confirmText: $('cleanup-confirm-text').value,
+          confirmBackup: confirmBackupSaved,
         },
         state.user
       );

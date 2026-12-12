@@ -21,6 +21,7 @@ import {
   dbAdapter,
   generateId,
   isUsingDemoMode,
+  requireFullBackup,
   setOfflineModeForced,
 } from './firebase-config.js';
 import { ROLES, normalizeText } from './constants.js';
@@ -370,8 +371,14 @@ export function canEditProject(user, project, settings) {
   return false;
 }
 
+/** Full JSON backup: system_admin and project_lead only */
+export function canBackupData(user) {
+  return isSystemAdmin(user) || isProjectLead(user);
+}
+
+/** Every delete needs a full backup first, so only roles that can make one may delete. */
 export function canDeleteProject(user, project, settings) {
-  return canEditProject(user, project, settings);
+  return canBackupData(user) && canEditProject(user, project, settings);
 }
 
 // ==================== USER CRUD & PROVISIONING (SYSTEM ADMIN ONLY) ====================
@@ -456,7 +463,7 @@ export async function resetUserPassword(userId, newPassword, actor) {
   return dbAdapter.saveDoc('users', target);
 }
 
-export async function deleteUser(userId, actor) {
+export async function deleteUser(userId, actor, { confirmBackup } = {}) {
   if (!canManageUsers(actor)) {
     throw new Error('គ្មានសិទ្ធិលុបគណនីទេ។');
   }
@@ -468,6 +475,7 @@ export async function deleteUser(userId, actor) {
   if (target && (target.role === 'system_admin' || target.email === SYSTEM_OWNER_EMAIL)) {
     throw new Error('មិនអាចលុបគណនីអ្នកគ្រប់គ្រងប្រព័ន្ធ (system_admin) បានទេ។');
   }
+  await requireFullBackup(actor, confirmBackup);
   return dbAdapter.deleteDoc('users', userId);
 }
 

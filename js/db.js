@@ -925,6 +925,27 @@ export const dbAdapter = {
     return true;
   },
 
+  /**
+   * Read a whole collection from the server itself. Unlike getCollection, this fails when offline instead
+   * of answering from a cached copy, so a backup is never silently old or partial.
+   */
+  async getCollectionFromServer(name) {
+    if (isUsingDemoMode()) return this.getCollection(name, true);
+    const ctx = await initFirebaseIfConfigured();
+    const snap = await ctx.fsMod.getDocsFromServer(ctx.fsMod.collection(ctx.db, FIRESTORE_COLLECTIONS[name] || name));
+    const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+    memoryCache[name] = items;
+    writeCloudLocalCache(name, items);
+    return structuredClone(items);
+  },
+
+  async getSettingsFromServer() {
+    if (isUsingDemoMode()) return this.getSettings(true);
+    const ctx = await initFirebaseIfConfigured();
+    const snap = await ctx.fsMod.getDocFromServer(ctx.fsMod.doc(ctx.db, FIRESTORE_COLLECTIONS.settings, 'registration'));
+    return snap.exists() ? { ...snap.data(), id: snap.id } : { ...DEFAULT_DEMO_SETTINGS };
+  },
+
   async getSettings(forceRefresh = false) {
     if (!forceRefresh && memoryCache.settings) {
       return structuredClone(memoryCache.settings);
@@ -1038,12 +1059,18 @@ export async function buildFullBackupSnapshot(actor) {
     throw new Error('មានតែអ្នកគ្រប់គ្រងប្រព័ន្ធ (system_admin) ឬប្រធានគម្រោង (project_lead) ប៉ុណ្ណោះដែលអាចទាញយក Backup បាន។');
   }
 
-  const [projects, users, support, settings] = await Promise.all([
-    dbAdapter.getCollection('projects', false),
-    dbAdapter.getCollection('users', false),
-    dbAdapter.getCollection('support', false),
-    dbAdapter.getSettings(false),
-  ]);
+  let projects, users, support, mentorReports, settings;
+  try {
+    [projects, users, support, mentorReports, settings] = await Promise.all([
+      dbAdapter.getCollectionFromServer('projects'),
+      dbAdapter.getCollectionFromServer('users'),
+      dbAdapter.getCollectionFromServer('support'),
+      dbAdapter.getCollectionFromServer('mentorReports'),
+      dbAdapter.getSettingsFromServer(),
+    ]);
+  } catch (err) {
+    throw new Error(`មិនអាចអានទិន្នន័យចុងក្រោយពី Server បានទេ ដូច្នេះ Backup មិនត្រូវបានបង្កើតទេ (${err.code || err.message})។`);
+  }
 
   // Dedicated evaluation snapshot extracted from assigned/scored projects
   const evaluations = projects
@@ -1091,6 +1118,7 @@ export async function buildFullBackupSnapshot(actor) {
       ngs_users: safeUsers,
       ngs_evaluations: evaluations,
       ngs_support: support,
+      ngs_mentor_reports: mentorReports,
       ngs_settings: settings,
     },
   };
@@ -1124,8 +1152,20 @@ export async function exportFullBackupJson(actor) {
       users: snapshot.collections.ngs_users.length,
       evaluations: snapshot.collections.ngs_evaluations.length,
       support: snapshot.collections.ngs_support.length,
+      mentorReports: snapshot.collections.ngs_mentor_reports.length,
     },
   };
+}
+
+/**
+ * Gate for every delete: download a full backup, then ask the user to confirm the file is there.
+ * Throws (so nothing is deleted) if the backup fails or is not confirmed.
+ */
+export async function requireFullBackup(actor, confirmSaved) {
+  const { filename } = await exportFullBackupJson(actor);
+  if (!confirmSaved || !(await confirmSaved(filename))) {
+    throw new Error('បានបោះបង់ការលុប — គ្មានទិន្នន័យណាត្រូវបានលុបទេ។');
+  }
 }
 
 export function parseBackupJson(jsonInput) {
@@ -1145,6 +1185,7 @@ export function parseBackupJson(jsonInput) {
   const ngs_users = Array.isArray(col.ngs_users) ? col.ngs_users : [];
   const ngs_evaluations = Array.isArray(col.ngs_evaluations) ? col.ngs_evaluations : [];
   const ngs_support = Array.isArray(col.ngs_support) ? col.ngs_support : [];
+  const ngs_mentor_reports = Array.isArray(col.ngs_mentor_reports) ? col.ngs_mentor_reports : []; // absent in older files
   const ngs_settings = col.ngs_settings && typeof col.ngs_settings === 'object' ? col.ngs_settings : null;
 
   if (
@@ -1152,6 +1193,7 @@ export function parseBackupJson(jsonInput) {
     ngs_users.length === 0 &&
     ngs_evaluations.length === 0 &&
     ngs_support.length === 0 &&
+    ngs_mentor_reports.length === 0 &&
     !ngs_settings
   ) {
     throw new Error('មិនមានទិន្នន័យ NGS Project Hub នៅក្នុងឯកសារ Backup នេះទេ។');
@@ -1167,6 +1209,7 @@ export function parseBackupJson(jsonInput) {
       ngs_users,
       ngs_evaluations,
       ngs_support,
+      ngs_mentor_reports,
       ngs_settings,
     },
     counts: {
@@ -1174,6 +1217,7 @@ export function parseBackupJson(jsonInput) {
       users: ngs_users.length,
       evaluations: ngs_evaluations.length,
       support: ngs_support.length,
+      mentorReports: ngs_mentor_reports.length,
       hasSettings: Boolean(ngs_settings),
     },
   };
@@ -1186,6 +1230,7 @@ export async function restoreFullBackupJson(parsedBackup, actor) {
 
   const parsed = parsedBackup?.valid ? parsedBackup : parseBackupJson(parsedBackup);
   const { ngs_projects, ngs_users, ngs_evaluations, ngs_support, ngs_settings } = parsed.collections;
+  const mentorReports = parsed.collections.ngs_mentor_reports || [];
 
   // Merge any standalone evaluation records back into matching projects by projectId
   const evalByProjectId = new Map(
@@ -1223,6 +1268,10 @@ export async function restoreFullBackupJson(parsedBackup, actor) {
   if (ngs_support.length > 0) {
     await dbAdapter.saveCollectionBatch('support', ngs_support);
   }
+  // One at a time: reports carry photos, so a large batch would exceed Firestore's request size limit
+  for (const report of mentorReports) {
+    await dbAdapter.saveDoc('mentorReports', report);
+  }
   if (ngs_settings) {
     await dbAdapter.saveSettings(ngs_settings);
   }
@@ -1234,6 +1283,7 @@ export async function restoreFullBackupJson(parsedBackup, actor) {
     usersRestored: ngs_users.length,
     evaluationsMerged,
     supportRestored: ngs_support.length,
+    mentorReportsRestored: mentorReports.length,
     settingsRestored: Boolean(ngs_settings),
   };
 }

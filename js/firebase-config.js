@@ -70,6 +70,7 @@ export {
   migrateLocalDataToFirebase,
   parseBackupJson,
   planUserDeduplication,
+  requireFullBackup,
   resetDemoStorage,
   restoreFullBackupJson,
 } from './db.js';

@@ -3,7 +3,7 @@
  * Duplicate Student Detector, Completeness Checker & Eval Status Helpers
  */
 
-import { dbAdapter, draftManager, generateId } from './firebase-config.js';
+import { dbAdapter, draftManager, generateId, requireFullBackup } from './firebase-config.js';
 import {
   EVAL_PENDING,
   EVAL_READY,
@@ -520,13 +520,14 @@ export async function bulkApproveCompleteProjects(round, user) {
   return updated.length;
 }
 
-export async function deleteProject(projectId, user, settings) {
+export async function deleteProject(projectId, user, settings, { confirmBackup } = {}) {
   const allProjects = await dbAdapter.getCollection('projects');
   const existing = allProjects.find((p) => p.id === projectId);
   if (!existing) throw new Error('រកមិនឃើញគម្រោងទេ។');
   if (!canDeleteProject(user, existing, settings)) {
     throw new Error('ការចុះឈ្មោះត្រូវបានបិទ ឬអ្នកគ្មានសិទ្ធិលុបគម្រោងនេះទេ។');
   }
+  await requireFullBackup(user, confirmBackup);
   return dbAdapter.deleteDoc('projects', projectId);
 }
 
@@ -647,7 +648,7 @@ async function deleteProjectsWithReports(projectIds) {
 }
 
 export async function executeDataCleanup(
-  { scope, selectedIds = [], campus = '', round = '', confirmChecked = false, confirmText = '' },
+  { scope, selectedIds = [], campus = '', round = '', confirmChecked = false, confirmText = '', confirmBackup },
   actor
 ) {
   if (!canResetData(actor)) {
@@ -662,6 +663,9 @@ export async function executeDataCleanup(
     dbAdapter.getCollection('users'),
   ]);
   const normalizedProjects = allProjects.map(normalizeProjectRecord);
+  const backupFirst = async (count) => {
+    if (count) await requireFullBackup(actor, confirmBackup);
+  };
 
   if (scope === 'demo') {
     const demoProjects = normalizedProjects.filter((p) => String(p.id || '').startsWith('prj_demo_'));
@@ -670,6 +674,7 @@ export async function executeDataCleanup(
         u.id !== actor.id &&
         /^usr_(mentor|vice|admin)_0\d$/.test(String(u.id || ''))
     );
+    await backupFirst(demoProjects.length + demoUsers.length);
     const deletedReports = await deleteProjectsWithReports(demoProjects.map((p) => p.id));
     await deleteDocsInChunks('users', demoUsers.map((u) => u.id));
     return { deletedProjects: demoProjects.length, deletedUsers: demoUsers.length, deletedReports, clearedScores: 0 };
@@ -678,6 +683,7 @@ export async function executeDataCleanup(
   if (scope === 'selected') {
     const idSet = new Set(selectedIds);
     const targets = normalizedProjects.filter((p) => idSet.has(p.id));
+    await backupFirst(targets.length);
     const deletedReports = await deleteProjectsWithReports(targets.map((p) => p.id));
     return { deletedProjects: targets.length, deletedUsers: 0, deletedReports, clearedScores: 0 };
   }
@@ -704,6 +710,7 @@ export async function executeDataCleanup(
       result: '',
       rank: null,
     };
+    await backupFirst(targets.length);
     await mergeFieldsForProjects(targets, () => ({ ...clearedFields, updatedAt: new Date().toISOString() }));
     return { deletedProjects: 0, deletedUsers: 0, clearedScores: targets.length };
   }
@@ -711,6 +718,7 @@ export async function executeDataCleanup(
   const targets = normalizedProjects.filter(
     (p) => (!campus || p.campus === campus) && (!round || p.round === round)
   );
+  await backupFirst(targets.length);
   const deletedReports = await deleteProjectsWithReports(targets.map((p) => p.id));
   return { deletedProjects: targets.length, deletedUsers: 0, deletedReports, clearedScores: 0 };
 }
