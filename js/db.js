@@ -636,11 +636,22 @@ async function commitChunkedBatch(ctx, operations = []) {
   return { totalDocs: operations.length, batchesCommitted };
 }
 
+// Disabled for data safety (audit C4): on a browser with no local data this uploads the demo
+// records into production and overwrites the registration settings.
+const CLOUD_MIGRATION_ENABLED = false;
+
+// Disabled for data safety (audit C5): two people with the same name on one campus are treated as
+// duplicates, and the deleted account's projects and committee slots are not moved.
+const USER_DEDUPLICATION_ENABLED = false;
+
 /**
  * One-click migration of all existing localStorage records (e.g. 263 imported projects,
  * user profiles, settings & support assignments) up to live Cloud Firestore via writeBatch.
  */
 export async function migrateLocalDataToFirebase(actor) {
+  if (!CLOUD_MIGRATION_ENABLED) {
+    throw new Error('មុខងារបញ្ជូនទិន្នន័យ Local ឡើង Cloud ត្រូវបានបិទ ដើម្បីការពារទិន្នន័យ។');
+  }
   if (!actor || actor.role !== 'system_admin') {
     throw new Error('មានតែអ្នកគ្រប់គ្រងប្រព័ន្ធ (system_admin) ប៉ុណ្ណោះដែលអាចបញ្ជូនទិន្នន័យឡើង Firebase បាន។');
   }
@@ -1332,6 +1343,9 @@ export function planUserDeduplication(users = []) {
  * Remove redundant duplicate user records from Firestore & local cache (system_admin only).
  */
 export async function deduplicateUsersInDb(actor) {
+  if (!USER_DEDUPLICATION_ENABLED) {
+    throw new Error('មុខងារសម្អាតគណនីជាន់គ្នាត្រូវបានបិទ ដើម្បីការពារទិន្នន័យ។');
+  }
   if (!actor || actor.role !== 'system_admin') {
     throw new Error('មានតែអ្នកគ្រប់គ្រងប្រព័ន្ធ (system_admin) ប៉ុណ្ណោះដែលអាចសម្អាតគណនីជាន់គ្នាបាន។');
   }

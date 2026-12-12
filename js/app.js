@@ -39,13 +39,10 @@ import {
 } from './ui-effects.js';
 import {
   dbAdapter,
-  deduplicateUsersInDb,
   draftManager,
   exportFullBackupJson,
   isUsingDemoMode,
-  migrateLocalDataToFirebase,
   parseBackupJson,
-  planUserDeduplication,
   resetDemoStorage,
   restoreFullBackupJson,
   setOfflineModeForced,
@@ -62,7 +59,6 @@ import {
   canManageProjects,
   canManageSystem,
   canManageUsers,
-  canMigrateToCloud,
   canResetData,
   canScoreProject,
   canViewAllScoring,
@@ -376,7 +372,6 @@ function updateModeBadges() {
   $('login-mode-badge').textContent = label;
   $('storage-mode-pill').textContent = demo ? 'Local Offline Mode' : 'Firebase Live';
   $('reset-demo-btn')?.classList.toggle('hidden', !demo || !canManageSystem(state.user));
-  $('migrate-cloud-btn')?.classList.toggle('hidden', !canMigrateToCloud(state.user));
   setCloudSyncStatus(
     typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'saved',
     demo ? '✅ Local Offline រួចរាល់' : '✅ បានរក្សាទុកលើ Cloud រួចរាល់'
@@ -400,15 +395,6 @@ function syncBackupRestoreVisibility(user = state.user) {
   }
 }
 
-function syncDeduplicateUsersButtonVisibility(user = state.user) {
-  const isSysAdmin = Boolean(user && user.role === 'system_admin');
-  const btn = $('deduplicate-users-btn');
-  if (btn) {
-    btn.classList.toggle('hidden', !isSysAdmin);
-    btn.style.display = isSysAdmin ? 'inline-flex' : 'none';
-  }
-}
-
 async function enterApp(user) {
   state.user = user;
   $('login-screen').classList.add('hidden');
@@ -427,7 +413,6 @@ async function enterApp(user) {
   $('nav-reports').classList.toggle('hidden', !canManageCommittee(user));
 
   syncBackupRestoreVisibility(user);
-  syncDeduplicateUsersButtonVisibility(user);
   updateModeBadges();
   state.dashCampus = '';
   state.dashRound = '';
@@ -566,10 +551,7 @@ function switchView(viewName) {
 
   $('page-title').textContent = VIEW_TITLES[viewName] || 'NGS Project Hub';
   if (viewName === 'dashboard') renderDashboardView();
-  if (viewName === 'users') {
-    renderUsersView();
-    syncDeduplicateUsersButtonVisibility(state.user);
-  }
+  if (viewName === 'users') renderUsersView();
   if (viewName === 'settings') {
     renderSettingsView();
     syncBackupRestoreVisibility(state.user);
@@ -1244,7 +1226,6 @@ function renderUsersView() {
   const canEdit = canManageUsers(state.user);
 
   $('add-user-btn').classList.toggle('hidden', !canEdit);
-  syncDeduplicateUsersButtonVisibility(state.user);
 
   const filtered = state.users.filter((u) => {
     if (role && u.role !== role) return false;
@@ -1332,7 +1313,6 @@ function renderSettingsView() {
   $('setting-deadline').value = s.deadline || '';
   $('setting-deadline').disabled = !editable;
   $('settings-actions').classList.toggle('hidden', !editable);
-  $('migrate-cloud-btn')?.classList.toggle('hidden', !canMigrateToCloud(state.user));
   $('reset-demo-btn')?.classList.toggle('hidden', !isUsingDemoMode() || !isSysAdmin);
 
   // Layer 3: Backup (system_admin & project_lead) and Restore (system_admin only)
@@ -2408,42 +2388,6 @@ function bindEvents() {
 
   $('add-user-btn').addEventListener('click', () => openUserModal(null));
 
-  $('deduplicate-users-btn')?.addEventListener('click', async () => {
-    if (!canManageSystem(state.user)) return;
-    const preview = planUserDeduplication(state.users);
-    if (preview.removedCount === 0) {
-      showToast('មិនមានគណនីឈ្មោះ ឬអ៊ីមែលជាន់គ្នាទេ!', 'info');
-      return;
-    }
-    const sampleNames = preview.toDelete
-      .slice(0, 6)
-      .map((d) => d.nameKm || d.name || d.email)
-      .join(', ');
-    const more = preview.removedCount > 6 ? ` ... (+${preview.removedCount - 6})` : '';
-    if (
-      !confirm(
-        `រកឃើញគណនីជាន់គ្នាចំនួន ${preview.removedCount} (${sampleNames}${more})។\nប្រព័ន្ធនឹងរក្សាទុកគណនីចម្បង/Admin ហើយលុបគណនីជាន់គ្នា។ តើអ្នកយល់ព្រមបន្តទេ?`
-      )
-    ) {
-      return;
-    }
-    setCloudSyncStatus('saving');
-    try {
-      const res = await deduplicateUsersInDb(state.user);
-      state.selectedEvaluatorIds.clear();
-      state.selectedSupportIds.clear();
-      await loadAllData(true);
-      setCloudSyncStatus('saved');
-      showToast(
-        `បានសម្អាតគណនីជាន់គ្នាចំនួន ${res.removedCount} រួចរាល់ (នៅសល់ ${res.remainingCount} គណនី)!`,
-        'success'
-      );
-    } catch (err) {
-      setCloudSyncStatus('error');
-      showToast(err.message || 'មិនអាចសម្អាតគណនីជាន់គ្នាបានទេ', 'danger');
-    }
-  });
-
   $('users-tbody').addEventListener('click', async (e) => {
     const btn = e.target.closest('button[data-action]');
     if (!btn) return;
@@ -2608,20 +2552,6 @@ function bindEvents() {
       );
     } catch (err) {
       setCloudSyncStatus('error');
-      showToast(err.message, 'danger');
-    }
-  });
-
-  $('migrate-cloud-btn')?.addEventListener('click', async () => {
-    if (!canMigrateToCloud(state.user)) return;
-    if (!confirm('តើអ្នកចង់បញ្ជូនគម្រោង និងគណនីទាំងអស់ពី LocalStorage ឡើងទៅ Cloud Firestore (ngs-project-hub) មែនទេ?')) return;
-    try {
-      const res = await migrateLocalDataToFirebase(state.user);
-      showToast(
-        `បញ្ជូនឡើង Firebase ជោគជ័យ៖ ${res.projectsCount} គម្រោង, ${res.usersCount} គណនី (${res.batchesCommitted} batch)!`,
-        'success'
-      );
-    } catch (err) {
       showToast(err.message, 'danger');
     }
   });

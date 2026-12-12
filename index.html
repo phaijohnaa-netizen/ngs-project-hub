@@ -412,7 +412,7 @@
               <select id="user-filter-campus" class="input-control">
                 <option value="">សាខាទាំងអស់</option>
               </select>
-              <button id="deduplicate-users-btn" class="btn btn-outline" title="សម្អាតគណនីឈ្មោះ ឬអ៊ីមែលជាន់គ្នា">🧹 សម្អាតឈ្មោះជាន់គ្នា (Deduplicate Users)</button>
+              <!-- Duplicate-account cleanup is disabled: it can delete real people (see js/db.js) -->
               <button id="add-user-btn" class="btn btn-primary">+ បន្ថែមគណនី</button>
             </div>
           </div>
@@ -466,7 +466,7 @@
 
               <div class="form-actions" id="settings-actions">
                 <button type="submit" class="btn btn-primary">💾 រក្សាទុកទិន្នន័យ (Save)</button>
-                <button type="button" id="migrate-cloud-btn" class="btn btn-gold hidden">☁️ បញ្ជូនទិន្នន័យ Local ឡើង Firebase (Migrate Local Data to Cloud)</button>
+                <!-- Local → Cloud migration is disabled: it can upload demo data into production (see js/db.js) -->
                 <button type="button" id="reset-demo-btn" class="btn btn-outline hidden">កំណត់ទិន្នន័យ Demo ឡើងវិញ</button>
               </div>
             </form>
@@ -1507,7 +1507,7 @@
        Add new js/ modules to the list below. -->
   <script>
     (() => {
-      const APP_VERSION = '2026-12-12.1';
+      const APP_VERSION = '2026-12-12.2';
       const modules = [
         'app', 'auth', 'constants', 'db', 'evaluators', 'firebase-config',
         'importer', 'khmer-date', 'projects', 'reports', 'rubrics', 'scoring', 'ui-effects',
