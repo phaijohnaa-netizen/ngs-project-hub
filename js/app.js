@@ -3449,7 +3449,8 @@ function collectMentorReportFromForm() {
 
 // Photos per week live here (data URLs are too large to keep in DOM attributes).
 const MR_MAX_PHOTOS_PER_WEEK = 3;
-const MR_PHOTO_MAX_DATA_URL_LENGTH = 100000; // ≈75 KB binary; 4 weeks × 3 photos ≈ 900 KB worst case
+const MR_PHOTO_MAX_DATA_URL_LENGTH = 70000; // ≈52 KB binary; 4 weeks × 3 photos ≈ 840 KB worst case
+const MR_MAX_DOC_BYTES = 920 * 1024; // guard below Firestore's 1 MiB document limit
 let mentorReportPhotos = [[], [], [], []];
 
 function isSafeMentorPhotoUrl(url) {
@@ -3464,7 +3465,7 @@ async function compressMentorReportPhoto(file) {
   try {
     const img = await loadImage(objectUrl);
     const canvas = document.createElement('canvas');
-    for (const [maxW, quality] of [[640, 0.7], [640, 0.55], [480, 0.55], [360, 0.5]]) {
+    for (const [maxW, quality] of [[640, 0.7], [640, 0.55], [480, 0.55], [360, 0.5], [320, 0.45]]) {
       const scale = Math.min(1, maxW / img.naturalWidth);
       canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
       canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
@@ -3696,6 +3697,9 @@ function bindMentorReportEvents() {
         throw new Error('អ្នកអាចរក្សាទុករបាយការណ៍បានតែសម្រាប់គម្រោងដែលអ្នកដឹកនាំប៉ុណ្ណោះ។');
       }
       const record = collectMentorReportFromForm();
+      if (new Blob([JSON.stringify(record)]).size > MR_MAX_DOC_BYTES) {
+        throw new Error('របាយការណ៍មានទំហំធំពេក (រូបភាពច្រើន ឬធំ)។ សូមលុប ឬជំនួសរូបភាពធំៗ រួចរក្សាទុកម្តងទៀត។');
+      }
       await dbAdapter.saveDoc('mentorReports', record);
       clearTimeout(state.mentorReportDraftTimer);
       if (state.activeMentorReportDraftKey) draftManager.clearDraft(state.activeMentorReportDraftKey);
