@@ -4,7 +4,7 @@
  */
 
 import { dbAdapter, draftManager } from './firebase-config.js';
-import { BOOK_REPORT_RUBRIC, EVAL_READY, VIDEO_PRESENTATION_RUBRIC } from './constants.js';
+import { BOOK_REPORT_RUBRIC, EVAL_READY, getEvalTier, VIDEO_PRESENTATION_RUBRIC } from './constants.js';
 import { canManageCommittee, canViewAllScoring, getUserEvaluatorSlot } from './auth.js';
 import { applyEvaluationRules, normalizeProjectRecord } from './projects.js';
 import { getThreePartRubric } from './rubrics.js';
@@ -119,7 +119,7 @@ export function recalculateProjectScoreFields(rawProject) {
 
 /**
  * Recalculate ranks (`ចំណាត់ថ្នាក់`) per round among វាយតម្លៃបាន projects, sorted descending by finalScore.
- * Ties receive the same rank (standard competition ranking: 1, 2, 2, 4).
+ * Ties receive the same rank within the same tier (standard competition ranking: 1, 2, 2, 4).
  */
 export function recalculateRanksByRound(projects = []) {
   const normalized = projects.map(recalculateProjectScoreFields);
@@ -129,14 +129,18 @@ export function recalculateRanksByRound(projects = []) {
   for (const round of rounds) {
     const scored = normalized
       .filter((p) => (p.round || 'ជុំទី១') === round && p.evalStatus === EVAL_READY && p.finalScore !== null)
-      .sort((a, b) => b.finalScore - a.finalScore);
+      .sort((a, b) => getEvalTier(a) - getEvalTier(b) || b.finalScore - a.finalScore);
 
+    // Tier 0 is ranked first, tier 1 continues the numbering; ties only share a rank inside one tier
     let prevScore = null;
+    let prevTier = null;
     let currentRank = 0;
     scored.forEach((proj, idx) => {
-      if (prevScore === null || proj.finalScore < prevScore) {
+      const tier = getEvalTier(proj);
+      if (tier !== prevTier || proj.finalScore < prevScore) {
         currentRank = idx + 1;
         prevScore = proj.finalScore;
+        prevTier = tier;
       }
       rankById.set(proj.id, currentRank);
     });

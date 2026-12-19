@@ -10,6 +10,7 @@ import {
   EVAL_PENDING,
   EVAL_READY,
   EVAL_REJECTED,
+  getEvalTier,
   formatEvalStatus,
   isEligibleForEvaluation,
   normalizeKhmerNameKey,
@@ -92,15 +93,15 @@ export function getFilteredReportProjects(allProjects = [], settings = DEFAULT_R
   return recalculateRanksByRound(selected);
 }
 
-const RESULT_GROUP_ORDER = { [EVAL_READY]: 0, [EVAL_PENDING]: 1, [EVAL_REJECTED]: 2 };
-
-/** Result order (Report 4 within each type, Excel sheet 1 overall): វាយតម្លៃបាន (final score high to low), then រង់ចាំពិនិត្យ, then មិនអាចវាយតម្លៃបាន. */
+/** Result order (Report 4 within each type, Excel sheet 1 overall): tiers from getEvalTier (វាយតម្លៃបាន, ដកពិន្ទុ, រង់ចាំពិនិត្យ, មិនអាចវាយតម្លៃបាន); tiers 0-1 by final score high to low, unscored last. */
 export function compareResultRows(a, b) {
-  const groupA = RESULT_GROUP_ORDER[a.evalStatus] ?? 1;
-  const groupB = RESULT_GROUP_ORDER[b.evalStatus] ?? 1;
+  const groupA = getEvalTier(a);
+  const groupB = getEvalTier(b);
   if (groupA !== groupB) return groupA - groupB;
-  if (groupA === 0) {
-    const diff = (b.finalScore ?? -1) - (a.finalScore ?? -1);
+  if (groupA <= 1) {
+    if (a.finalScore === null && b.finalScore !== null) return 1;
+    if (b.finalScore === null && a.finalScore !== null) return -1;
+    const diff = (b.finalScore ?? 0) - (a.finalScore ?? 0);
     if (diff !== 0) return diff;
   }
   return (a.code || '').localeCompare(b.code || '');

@@ -224,6 +224,17 @@ export function isEligibleForEvaluation(evalStatus) {
   return evalStatus === EVAL_READY || evalStatus === LEGACY_EVAL_PENALTY_20;
 }
 
+/**
+ * Result tier shared by sorting and ranking:
+ * 0 = វាយតម្លៃបាន (no penalty), 1 = វាយតម្លៃបាន with any penalty,
+ * 2 = រង់ចាំពិនិត្យ / unknown status, 3 = មិនអាចវាយតម្លៃបាន.
+ */
+export function getEvalTier(project) {
+  if (project?.evalStatus === EVAL_READY) return (Number(project.penalty) || 0) > 0 ? 1 : 0;
+  if (project?.evalStatus === EVAL_REJECTED) return 3;
+  return 2;
+}
+
 /** Status text for reports, with the penalty as a note. */
 export function formatEvalStatus(project) {
   const penalty = Number(project?.penalty) || 0;
