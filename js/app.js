@@ -164,6 +164,7 @@ const state = {
   reportSettings: loadReportSettings(),
   selectedProjectIds: new Set(),
   selectedEvaluatorIds: new Set(),
+  assignWarnings: [],
   selectedSupportIds: new Set(),
   importPreview: null,
   importBuffer: null,
@@ -1669,15 +1670,15 @@ function renderEvaluatorCommitteeTab(round) {
 
         const buildEvalSelect = (slot, currentId, allowedList) => {
           if (!eligible) return `<span class="text-muted small">មិនទាន់អនុម័ត</span>`;
+          const opt = (ev) =>
+            `<option value="${escapeHtml(ev.id)}" data-relation="${ev.relation}" ${currentId === ev.id ? 'selected' : ''}>${escapeHtml(ev.nameKm)} (${escapeHtml(ev.subjectKm || '-')})</option>`;
+          const matched = allowedList.filter((ev) => ev.relation !== 'unrelated');
+          const unrelated = allowedList.filter((ev) => ev.relation === 'unrelated');
           return `
             <select class="input-control inline-select manual-eval-select" data-id="${escapeHtml(p.id)}" data-slot="${slot}">
               <option value="">-- ជ្រើសរើស គ.ក ទី${slot === 1 ? '១' : '២'} --</option>
-              ${allowedList
-                .map(
-                  (ev) =>
-                    `<option value="${escapeHtml(ev.id)}" ${currentId === ev.id ? 'selected' : ''}>${escapeHtml(ev.nameKm)} (${escapeHtml(ev.subjectKm || '-')})</option>`
-                )
-                .join('')}
+              ${matched.length ? `<optgroup label="មុខវិជ្ជាខ្លួនឯង និងមុខវិជ្ជាពាក់ព័ន្ធ">${matched.map(opt).join('')}</optgroup>` : ''}
+              ${unrelated.length ? `<optgroup label="មុខវិជ្ជាផ្សេង (ជ្រើសរើសដោយដៃ / Override)">${unrelated.map(opt).join('')}</optgroup>` : ''}
             </select>`;
         };
 
@@ -1705,6 +1706,17 @@ function renderEvaluatorCommitteeTab(round) {
         `;
       })
       .join('');
+  }
+
+  const warnBox = $('assign-warnings');
+  if (warnBox) {
+    const warns = state.assignWarnings || [];
+    warnBox.hidden = warns.length === 0;
+    warnBox.innerHTML = warns.length
+      ? `<strong>⚠️ ${toKhmerDigits(warns.length)} គម្រោងមិនទាន់គ្រប់គណៈកម្មការ (គ្មានគណៈកម្មការមុខវិជ្ជាដូចគ្នា ឬពាក់ព័ន្ធគ្រប់គ្រាន់)</strong><ul style="margin:6px 0 0 18px">${warns
+          .map((w) => `<li>${escapeHtml(w.message)}</li>`)
+          .join('')}</ul>`
+      : '';
   }
 
   // Workload Summary Panel
@@ -2906,7 +2918,7 @@ function bindEvents() {
     try {
       const round = $('committee-round').value;
       let skipped = 0;
-      const assigned = await runAutoAssignEvaluators(
+      const result = await runAutoAssignEvaluators(
         Array.from(state.selectedEvaluatorIds),
         round,
         state.user,
@@ -2917,14 +2929,25 @@ function bindEvents() {
               `ចាត់តាំងស្វ័យប្រវត្តិ (${round})\n` +
                 `• ចាត់តាំង ${plan.assign} គម្រោង (ក្នុងនោះ ${plan.replace} នឹងប្តូរគណៈកម្មការដែលមានស្រាប់)\n` +
                 `• រំលង ${plan.skipped} គម្រោងដែលមានពិន្ទុរួចហើយ\n` +
+                (plan.warnings.length
+                  ? `• ⚠️ ${plan.warnings.length} គម្រោងនឹងមានកន្លែងទទេ (គ្មានគណៈកម្មការមុខវិជ្ជាពាក់ព័ន្ធគ្រប់គ្រាន់)៖\n` +
+                    plan.warnings.slice(0, 8).map((w) => `   - ${w.message}`).join('\n') +
+                    (plan.warnings.length > 8 ? `\n   ... និង ${plan.warnings.length - 8} ផ្សេងទៀត` : '') + '\n'
+                  : '') +
                 'ចុច OK ដើម្បីបន្ត ឬ Cancel ដើម្បីបោះបង់។'
             );
           },
         }
       );
-      if (!assigned) return;
+      if (!result) return;
+      state.assignWarnings = result.warnings;
       await loadAllData(false);
-      showToast(`ចាត់តាំងស្វ័យប្រវត្តិជោគជ័យសម្រាប់ ${assigned.length} គម្រោង (${round}) · រំលង ${skipped} ដែលមានពិន្ទុ`, 'success');
+      renderCommitteeView();
+      showToast(
+        `ចាត់តាំងស្វ័យប្រវត្តិសម្រាប់ ${result.projects.length} គម្រោង (${round}) · រំលង ${skipped} ដែលមានពិន្ទុ` +
+          (result.warnings.length ? ` · ⚠️ ${result.warnings.length} គម្រោងមានកន្លែងទទេ` : ''),
+        result.warnings.length ? 'warning' : 'success'
+      );
     } catch (err) {
       showToast(err.message, 'danger');
     }
@@ -2946,6 +2969,15 @@ function bindEvents() {
     const manualSel = e.target.closest('.manual-eval-select');
     if (manualSel) {
       try {
+        if (manualSel.selectedOptions[0]?.dataset.relation === 'unrelated' && manualSel.value) {
+          const ok = confirm(
+            'គណៈកម្មការនេះមកពីមុខវិជ្ជាមិនពាក់ព័ន្ធនឹងគម្រោង។\nតើអ្នកពិតជាចង់ជ្រើសរើសដោយដៃ (Override) មែនទេ?'
+          );
+          if (!ok) {
+            renderCommitteeView();
+            return;
+          }
+        }
         await manualSwapEvaluator(
           manualSel.dataset.id,
           Number(manualSel.dataset.slot),

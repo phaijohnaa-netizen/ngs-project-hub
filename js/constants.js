@@ -315,11 +315,79 @@ export function getSubjectByKm(kmName) {
 
   if (norm.includes('អក្សរសាស')) return SUBJECTS[0];
 
+  // Spelling variants: ជីវៈវិទ្យា, ព័ត៍មានវិទ្យា (marks ៈ ៌ ៍ ignored) and known aliases
+  const key = subjectCompareKey(norm);
+  const byKey = SUBJECTS.find((s) => subjectCompareKey(s.km) === key);
+  if (byKey) return byKey;
+  const aliasCode = Object.entries(SUBJECT_ALIASES).find(([a]) => subjectCompareKey(a) === key)?.[1];
+  if (aliasCode) return SUBJECTS.find((s) => s.code === aliasCode) || null;
+
   return (
     SUBJECTS.find(
       (s) => s.en.toLowerCase() === norm || s.code.toLowerCase() === norm
     ) || null
   );
+}
+
+/** Comparison key for a subject name: no spaces/zero-width marks, no ៈ ៌ ៍ diacritics. */
+function subjectCompareKey(str) {
+  return normalizeText(str).toLowerCase().replace(/[\s\u17C8\u17CC\u17CD]/g, '');
+}
+
+/** Extra spellings that differ by more than a diacritic (compared via subjectCompareKey). */
+const SUBJECT_ALIASES = {
+  ប្រវិត្តវិទ្យា: 'Hi',
+  ប្រវត្តិសាស្ត្រ: 'Hi',
+  ភាសាខ្មែរ: 'Kh',
+  'សីលធម៌-ពលរដ្ឋ': 'Mo',
+  សីលធម៌ពលរដ្ឋ: 'Mo',
+  សីលធម៍: 'Mo',
+};
+
+/** Canonical subject km for any spelling, or '' when the subject is unknown/empty. */
+export function canonicalSubjectKm(kmName) {
+  return getSubjectByKm(kmName)?.km || '';
+}
+
+/**
+ * Related subjects (មុខវិជ្ជាដែលពាក់ព័ន្ធ) for strict evaluator assignment.
+ * Built from 3 clusters (members are related to each other) plus bridge links.
+ * Keys and values are canonical SUBJECTS[].km; a subject is never related to itself
+ * here (own subject is Tier A).
+ */
+const SUBJECT_CLUSTERS = [
+  // 1 STEM
+  ['គណិតវិទ្យា', 'រូបវិទ្យា', 'ព័ត៌មានវិទ្យា'],
+  // 2 Natural sciences
+  ['ជីវវិទ្យា', 'គីមីវិទ្យា', 'ផែនដីវិទ្យា'],
+  // 3 Languages, humanities & general
+  [
+    'អក្សរសាស្រ្តខ្មែរ', 'ភាសាអង់គ្លេស', 'ភាសាបារាំង', 'ប្រវត្តិវិទ្យា', 'សីលធម៌',
+    'សេដ្ឋកិច្ច', 'ភូមិវិទ្យា', 'អប់រំកាយ', 'Bakery', 'ផ្សេងៗ',
+  ],
+];
+const SUBJECT_BRIDGES = [['ភូមិវិទ្យា', 'ផែនដីវិទ្យា']];
+
+export const RELATED_SUBJECTS = (() => {
+  const map = Object.fromEntries(SUBJECTS.map((s) => [s.km, new Set()]));
+  const link = (a, b) => {
+    if (a !== b && map[a] && map[b]) {
+      map[a].add(b);
+      map[b].add(a);
+    }
+  };
+  SUBJECT_CLUSTERS.forEach((group) => group.forEach((a) => group.forEach((b) => link(a, b))));
+  SUBJECT_BRIDGES.forEach(([a, b]) => link(a, b));
+  return Object.fromEntries(Object.entries(map).map(([k, v]) => [k, [...v]]));
+})();
+
+/** 'own' | 'related' | 'unrelated' for an evaluator subject against a project subject. */
+export function getSubjectRelation(projectSubjectKm, evaluatorSubjectKm) {
+  const ps = canonicalSubjectKm(projectSubjectKm);
+  const es = canonicalSubjectKm(evaluatorSubjectKm);
+  if (!ps || !es) return 'unrelated';
+  if (ps === es) return 'own';
+  return (RELATED_SUBJECTS[ps] || []).includes(es) ? 'related' : 'unrelated';
 }
 
 export function getSubjectEn(kmName) {

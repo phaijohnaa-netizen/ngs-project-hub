@@ -2,25 +2,46 @@
  * NGS Project Hub — Step 2: Evaluator Committee Auto-Assign, Manual Swap,
  * Workload Summary & Support Committee Assignment
  *
- * 3 STRICT HARD RULES (MUST NEVER BE VIOLATED):
- *  1. evaluator1Id !== project.mentorId
- *  2. evaluator2Id !== project.mentorId
- *  3. evaluator1Id !== evaluator2Id
+ * STRICT HARD RULES (MUST NEVER BE VIOLATED):
+ *  1. evaluator is never the project's mentor (by id OR by Khmer name)
+ *  2. evaluator1Id !== evaluator2Id
+ *  3. auto-assign only uses own-subject, then related-subject evaluators
  */
 
 import { dbAdapter } from './firebase-config.js';
-import { getSubjectByKm, isEligibleForEvaluation, normalizeKhmerNameKey, normalizeText } from './constants.js';
+import {
+  canonicalSubjectKm,
+  getSubjectByKm,
+  getSubjectRelation,
+  isEligibleForEvaluation,
+  normalizeKhmerNameKey,
+  normalizeText,
+} from './constants.js';
 import { canManageCommittee } from './auth.js';
 import { normalizeProjectRecord } from './projects.js';
 
 /**
- * Validate the 3 hard conflict rules for a single project's evaluator assignment.
+ * Conflict of interest: the evaluator is the project's mentor by id, or by Khmer name
+ * (catches duplicate accounts and projects whose mentorId is empty).
  */
-export function validateEvaluatorPair(project, evaluator1Id, evaluator2Id) {
-  if (evaluator1Id && project.mentorId && evaluator1Id === project.mentorId) {
+export function isProjectMentor(project, evaluator) {
+  if (!project || !evaluator) return false;
+  if (project.mentorId && evaluator.id === project.mentorId) return true;
+  const mentorKey = normalizeKhmerNameKey(project.mentorNameKm || '');
+  const evKey = normalizeKhmerNameKey(evaluator.nameKm || evaluator.name || '');
+  return Boolean(mentorKey && evKey && mentorKey === evKey);
+}
+
+/**
+ * Validate the hard conflict rules for a single project's evaluator assignment.
+ * `users` lets the check also match the mentor by name; ids alone only match mentorId.
+ */
+export function validateEvaluatorPair(project, evaluator1Id, evaluator2Id, users = []) {
+  const find = (id) => users.find((u) => u.id === id) || { id };
+  if (evaluator1Id && isProjectMentor(project, find(evaluator1Id))) {
     return 'គណៈកម្មការវាយតម្លៃទី១ មិនអាចជាគ្រូដឹកនាំរបស់គម្រោងនេះបានទេ។';
   }
-  if (evaluator2Id && project.mentorId && evaluator2Id === project.mentorId) {
+  if (evaluator2Id && isProjectMentor(project, find(evaluator2Id))) {
     return 'គណៈកម្មការវាយតម្លៃទី២ មិនអាចជាគ្រូដឹកនាំរបស់គម្រោងនេះបានទេ។';
   }
   if (evaluator1Id && evaluator2Id && evaluator1Id === evaluator2Id) {
@@ -69,14 +90,17 @@ export function deduplicateUsersPool(users = [], campusFilter = '') {
 
 /**
  * Return allowed evaluator dropdown options for a given project & slot (1 or 2),
- * automatically excluding the project's mentor and the other assigned evaluator.
+ * always excluding the project's mentor and the other assigned evaluator.
+ * Each option carries `relation` ('own' | 'related' | 'unrelated') and the list is
+ * ordered own → related → unrelated.
  */
 export function getAllowedEvaluatorsForSlot(project, slot, evaluatorPool = []) {
   const otherId = slot === 1 ? project.evaluator2Id : project.evaluator1Id;
-  const deduped = deduplicateUsersPool(evaluatorPool);
-  return deduped.filter(
-    (ev) => ev.id !== project.mentorId && (!otherId || ev.id !== otherId)
-  );
+  const rank = { own: 0, related: 1, unrelated: 2 };
+  return deduplicateUsersPool(evaluatorPool)
+    .filter((ev) => !isProjectMentor(project, ev) && (!otherId || ev.id !== otherId))
+    .map((ev) => ({ ...ev, relation: getSubjectRelation(project.subjectKm, ev.subjectKm) }))
+    .sort((a, b) => rank[a.relation] - rank[b.relation]);
 }
 
 /** True once either evaluator has entered a score; such a committee must not be replaced automatically. */
@@ -85,8 +109,13 @@ export function isScoredProject(p) {
 }
 
 /**
- * Pure Auto-Assign Algorithm (Cross-subject allowed, least-loaded greedy,
- * assigns mentors with the most projects first to guarantee workload diff <= 1).
+ * Pure strict-subject Auto-Assign Algorithm.
+ * Per slot: Tier A (own subject) → Tier B (related subject) → otherwise left empty.
+ * Never uses an evaluator from an unrelated subject or the project's own mentor.
+ * Inside a tier the least-loaded evaluator wins (totalLoad → slotLoad → id); mentors with the
+ * most projects are scheduled first. Only eligible (វាយតម្លៃបាន, incl. penalised) unscored
+ * projects are touched.
+ * Returns { projects, warnings } — warnings list projects with unfilled slots and why.
  */
 export function computeAutoAssignments(projects = [], selectedEvaluators = [], round = '') {
   const inScope = projects
@@ -102,18 +131,8 @@ export function computeAutoAssignments(projects = [], selectedEvaluators = [], r
     throw new Error('គម្រោងទាំងអស់មានពិន្ទុរួចហើយ ដូច្នេះមិនមានគណៈកម្មការណាត្រូវផ្លាស់ប្តូរទេ។');
   }
 
-  if (selectedEvaluators.length < 2) {
-    throw new Error('សូមជ្រើសរើសគណៈកម្មការវាយតម្លៃយ៉ាងតិច ២ នាក់ (ឬ ៣ នាក់ ប្រសិនបើមានគ្រូដឹកនាំនៅក្នុងបញ្ជី)។');
-  }
-
-  // Verify every eligible project has at least 2 valid non-mentor evaluators in the pool
-  for (const p of eligible) {
-    const validForProj = selectedEvaluators.filter((ev) => ev.id !== p.mentorId);
-    if (validForProj.length < 2) {
-      throw new Error(
-        `គម្រោង ${p.code} មិនមានគណៈកម្មការគ្រប់គ្រាន់ (ត្រូវការយ៉ាងតិច ២ នាក់ដែលមិនមែនជាគ្រូដឹកនាំ ${p.mentorNameKm})។ សូមជ្រើសរើសគណៈកម្មការបន្ថែម។`
-      );
-    }
+  if (selectedEvaluators.length < 1) {
+    throw new Error('សូមជ្រើសរើសគណៈកម្មការវាយតម្លៃយ៉ាងតិច ១ នាក់។');
   }
 
   // Count how many eligible projects each mentor owns so heavy mentors are scheduled first
@@ -147,51 +166,77 @@ export function computeAutoAssignments(projects = [], selectedEvaluators = [], r
     });
   }
 
+  const warnings = [];
+  const pickLeastLoaded = (list, slotLoad) =>
+    [...list].sort((a, b) => {
+      const diffTotal = totalLoad.get(a.id) - totalLoad.get(b.id);
+      if (diffTotal !== 0) return diffTotal;
+      const diffSlot = slotLoad.get(a.id) - slotLoad.get(b.id);
+      if (diffSlot !== 0) return diffSlot;
+      return a.id.localeCompare(b.id);
+    })[0] || null;
+
   const assignedProjects = ordered.map((proj) => {
-    // Pick Evaluator 1: not mentor, lowest totalLoad, tie-break by slot1Load
-    const candidates1 = selectedEvaluators
-      .filter((ev) => ev.id !== proj.mentorId)
-      .sort((a, b) => {
-        const diffTotal = totalLoad.get(a.id) - totalLoad.get(b.id);
-        if (diffTotal !== 0) return diffTotal;
-        const diffSlot = slot1Load.get(a.id) - slot1Load.get(b.id);
-        if (diffSlot !== 0) return diffSlot;
-        return a.id.localeCompare(b.id);
-      });
-    const ev1 = candidates1[0];
-    totalLoad.set(ev1.id, totalLoad.get(ev1.id) + 1);
-    slot1Load.set(ev1.id, slot1Load.get(ev1.id) + 1);
+    const projSubject = canonicalSubjectKm(proj.subjectKm);
+    const notMentor = selectedEvaluators.filter((ev) => !isProjectMentor(proj, ev));
+    const tierOf = (ev) => getSubjectRelation(proj.subjectKm, ev.subjectKm);
 
-    // Pick Evaluator 2: not mentor AND not ev1, lowest totalLoad, tie-break by slot2Load
-    const candidates2 = selectedEvaluators
-      .filter((ev) => ev.id !== proj.mentorId && ev.id !== ev1.id)
-      .sort((a, b) => {
-        const diffTotal = totalLoad.get(a.id) - totalLoad.get(b.id);
-        if (diffTotal !== 0) return diffTotal;
-        const diffSlot = slot2Load.get(a.id) - slot2Load.get(b.id);
-        if (diffSlot !== 0) return diffSlot;
-        return a.id.localeCompare(b.id);
-      });
-    const ev2 = candidates2[0];
-    totalLoad.set(ev2.id, totalLoad.get(ev2.id) + 1);
-    slot2Load.set(ev2.id, slot2Load.get(ev2.id) + 1);
+    // Strict tiers: own subject first, then related; unrelated evaluators are never used
+    const pickForSlot = (excludeId, slotLoad) => {
+      const pool = notMentor.filter((ev) => ev.id !== excludeId);
+      return (
+        pickLeastLoaded(pool.filter((ev) => tierOf(ev) === 'own'), slotLoad) ||
+        pickLeastLoaded(pool.filter((ev) => tierOf(ev) === 'related'), slotLoad)
+      );
+    };
 
-    const conflictErr = validateEvaluatorPair(proj, ev1.id, ev2.id);
+    const ev1 = pickForSlot(null, slot1Load);
+    if (ev1) {
+      totalLoad.set(ev1.id, totalLoad.get(ev1.id) + 1);
+      slot1Load.set(ev1.id, slot1Load.get(ev1.id) + 1);
+    }
+    const ev2 = pickForSlot(ev1?.id, slot2Load);
+    if (ev2) {
+      totalLoad.set(ev2.id, totalLoad.get(ev2.id) + 1);
+      slot2Load.set(ev2.id, slot2Load.get(ev2.id) + 1);
+    }
+
+    const conflictErr = validateEvaluatorPair(proj, ev1?.id, ev2?.id, selectedEvaluators);
     if (conflictErr) {
       throw new Error(`Conflict detected on ${proj.code}: ${conflictErr}`);
     }
 
+    const missing = [!ev1 && 1, !ev2 && 2].filter(Boolean);
+    if (missing.length) {
+      let reason;
+      if (!projSubject) {
+        reason = `មុខវិជ្ជារបស់គម្រោង "${proj.subjectKm || '-'}" មិនស្គាល់`;
+      } else if (notMentor.length === 0) {
+        reason = 'គណៈកម្មការទាំងអស់ក្នុងបញ្ជីជាគ្រូដឹកនាំរបស់គម្រោងនេះ';
+      } else {
+        const qualified = notMentor.filter((ev) => tierOf(ev) !== 'unrelated').length;
+        reason = `មានគណៈកម្មការមុខវិជ្ជា "${projSubject}" ឬមុខវិជ្ជាពាក់ព័ន្ធត្រឹម ${qualified} នាក់ (ត្រូវការ ២ នាក់)`;
+      }
+      warnings.push({
+        projectId: proj.id,
+        code: proj.code,
+        subjectKm: proj.subjectKm,
+        missingSlots: missing,
+        message: `${proj.code} (${proj.subjectKm || '-'}) · ខ្វះ គ.ក ទី${missing.join(' និង ')} · ${reason}`,
+      });
+    }
+
     return {
       ...proj,
-      evaluator1Id: ev1.id,
-      evaluator1Name: ev1.nameKm || ev1.nameEn,
-      evaluator2Id: ev2.id,
-      evaluator2Name: ev2.nameKm || ev2.nameEn,
+      evaluator1Id: ev1?.id || '',
+      evaluator1Name: ev1 ? ev1.nameKm || ev1.nameEn : '',
+      evaluator2Id: ev2?.id || '',
+      evaluator2Name: ev2 ? ev2.nameKm || ev2.nameEn : '',
       updatedAt: new Date().toISOString(),
     };
   });
 
-  return assignedProjects;
+  return { projects: assignedProjects, warnings };
 }
 
 /** Patches holding only the id and the listed fields, so a write never carries scores or other data. */
@@ -218,27 +263,30 @@ export async function runAutoAssignEvaluators(selectedEvaluatorIds = [], round =
   const idSet = new Set(selectedEvaluatorIds);
   const selectedEvaluators = allUsers.filter((u) => idSet.has(u.id));
 
-  const planned = computeAutoAssignments(allProjects, selectedEvaluators, round);
+  const planPreview = computeAutoAssignments(allProjects, selectedEvaluators, round);
+  const planned = planPreview.projects;
   const plannedIds = new Set(planned.map((p) => p.id));
   const inScope = allProjects
     .map(normalizeProjectRecord)
     .filter((p) => (!round || p.round === round) && isEligibleForEvaluation(p.evalStatus));
   const approved = confirmPlan && (await confirmPlan({
     assign: planned.length,
+    warnings: planPreview.warnings,
     replace: inScope.filter((p) => plannedIds.has(p.id) && (p.evaluator1Id || p.evaluator2Id)).length,
     skipped: inScope.filter(isScoredProject).length,
   }));
   if (!approved) return null;
 
   // Read again: a score may have arrived while the question was open
-  const updatedProjects = computeAutoAssignments(
+  const final = computeAutoAssignments(
     await dbAdapter.getCollection('projects', true), selectedEvaluators, round
   );
+  const updatedProjects = final.projects;
   await dbAdapter.mergeCollectionBatch(
     'projects',
     pickProjectFields(updatedProjects, ['evaluator1Id', 'evaluator1Name', 'evaluator2Id', 'evaluator2Name', 'updatedAt'])
   );
-  return updatedProjects;
+  return { projects: updatedProjects, warnings: final.warnings };
 }
 
 /**
@@ -262,7 +310,7 @@ export async function manualSwapEvaluator(projectId, slot, evaluatorId, actor) {
   const nextEval1Id = slotNo === 1 ? (evUser?.id || '') : target.evaluator1Id;
   const nextEval2Id = slotNo === 2 ? (evUser?.id || '') : target.evaluator2Id;
 
-  const conflictErr = validateEvaluatorPair(target, nextEval1Id, nextEval2Id);
+  const conflictErr = validateEvaluatorPair(target, nextEval1Id, nextEval2Id, allUsers);
   if (conflictErr) {
     throw new Error(conflictErr);
   }
