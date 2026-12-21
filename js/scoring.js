@@ -4,10 +4,10 @@
  */
 
 import { dbAdapter, draftManager } from './firebase-config.js';
-import { BOOK_REPORT_RUBRIC, EVAL_READY, getEvalTier, VIDEO_PRESENTATION_RUBRIC } from './constants.js';
+import { BOOK_REPORT_RUBRIC, EVAL_READY, getCommitteeModule, getEvalTier, VIDEO_PRESENTATION_RUBRIC } from './constants.js';
 import { canManageCommittee, canViewAllScoring, getUserEvaluatorSlot } from './auth.js';
 import { applyEvaluationRules, normalizeProjectRecord } from './projects.js';
-import { getThreePartRubric } from './rubrics.js';
+import { getSelfEvalRubric, getThreePartRubric } from './rubrics.js';
 
 /**
  * Parse and validate a score value (0..100 or null).
@@ -118,17 +118,23 @@ export function recalculateProjectScoreFields(rawProject) {
 }
 
 /**
- * Recalculate ranks (`ចំណាត់ថ្នាក់`) per round among វាយតម្លៃបាន projects, sorted descending by finalScore.
+ * Recalculate ranks (`ចំណាត់ថ្នាក់`) per round and committee module ('general' / 'self', ranked independently)
+ * among វាយតម្លៃបាន projects, sorted descending by finalScore.
  * Ties receive the same rank within the same tier (standard competition ranking: 1, 2, 2, 4).
  */
 export function recalculateRanksByRound(projects = []) {
   const normalized = projects.map(recalculateProjectScoreFields);
-  const rounds = new Set(normalized.map((p) => p.round || 'ជុំទី១'));
+  const groups = new Set(normalized.map((p) => `${p.round || 'ជុំទី១'}|${getCommitteeModule(p)}`));
 
   const rankById = new Map();
-  for (const round of rounds) {
+  for (const group of groups) {
     const scored = normalized
-      .filter((p) => (p.round || 'ជុំទី១') === round && p.evalStatus === EVAL_READY && p.finalScore !== null)
+      .filter(
+        (p) =>
+          `${p.round || 'ជុំទី១'}|${getCommitteeModule(p)}` === group &&
+          p.evalStatus === EVAL_READY &&
+          p.finalScore !== null
+      )
       .sort((a, b) => getEvalTier(a) - getEvalTier(b) || b.finalScore - a.finalScore);
 
     // Tier 0 is ranked first, tier 1 continues the numbering; ties only share a rank inside one tier
@@ -196,6 +202,11 @@ export async function submitProjectScore({ projectId, slot, score, comment = '',
   // Strict conflict check: mentor can NEVER score their own mentored project
   if (target.mentorId && target.mentorId === actor.id) {
     throw new Error('គ្រូដឹកនាំមិនអាចដាក់ពិន្ទុគម្រោងដែលខ្លួនដឹកនាំបានទេ។');
+  }
+
+  // Self-Evaluation subjects have their own rubric; until it is added no score can be entered
+  if (getCommitteeModule(target) === 'self' && !getSelfEvalRubric(target)) {
+    throw new Error('មុខវិជ្ជានេះមានឧបករណ៍វាយតម្លៃផ្ទាល់ខ្លួន (គណៈកម្មការស្វ័យវាយតម្លៃ) ដែលមិនទាន់បានបញ្ចូលទេ។ មិនអាចដាក់ពិន្ទុបានទេ។');
   }
 
   const assignedSlot = getUserEvaluatorSlot(actor, target);

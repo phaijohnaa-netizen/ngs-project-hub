@@ -10,12 +10,14 @@ import {
   EVAL_PENDING,
   EVAL_READY,
   EVAL_REJECTED,
+  getCommitteeModule,
   getEvalTier,
   formatEvalStatus,
   isEligibleForEvaluation,
   normalizeKhmerNameKey,
 } from './constants.js';
 import {
+  DEFAULT_SELF_EVAL_OBSERVERS,
   buildSupportSummaryGroups,
   computeEvaluatorWorkload,
   groupMentorsForSupport,
@@ -31,6 +33,7 @@ export const DEFAULT_REPORT_SETTINGS = {
   campus: 'BT',
   round: 'ជុំទី១',
   projectType: '', // '' = all project types
+  committee: 'general', // 'general' (វាយតម្លៃរួម) | 'self' (ស្វ័យវាយតម្លៃ); reports never mix the two
   academicYear: '២០២៦-២០២៧',
   printDate: '2026-12-01',
   lunarDate: DEFAULT_KHMER_DATE.lunarDate,
@@ -51,7 +54,8 @@ export function loadReportSettings() {
   try {
     const raw = localStorage.getItem(REPORT_SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_REPORT_SETTINGS };
-    return { ...DEFAULT_REPORT_SETTINGS, ...JSON.parse(raw) };
+    // The committee toggle always starts on វាយតម្លៃរួម
+    return { ...DEFAULT_REPORT_SETTINGS, ...JSON.parse(raw), committee: 'general' };
   } catch {
     return { ...DEFAULT_REPORT_SETTINGS };
   }
@@ -79,12 +83,15 @@ function escapeHtml(str) {
 }
 
 /**
- * Filter projects by campus (BT/YK/SW/ALL), round and project type, then rank within that
- * selection so every report starts at rank 1. An empty or unknown project type means all.
+ * Filter projects by committee (general / self, never mixed), campus (BT/YK/SW/ALL), round and project
+ * type, then rank within that selection so every report starts at rank 1. An empty or unknown project
+ * type means all.
  */
 export function getFilteredReportProjects(allProjects = [], settings = DEFAULT_REPORT_SETTINGS) {
   const type = matchModuleFromType(settings.projectType);
+  const committee = settings.committee === 'self' ? 'self' : 'general';
   const selected = allProjects.map(recalculateProjectScoreFields).filter((p) => {
+    if (getCommitteeModule(p) !== committee) return false;
     if (settings.campus && settings.campus !== 'ALL' && p.campus !== settings.campus) return false;
     if (settings.round && p.round !== settings.round) return false;
     if (type && matchModuleFromType(p.projectType) !== type) return false;
@@ -322,13 +329,32 @@ function renderOfficialHeader(reportTitle, settings) {
       </div>
 
       <div class="official-report-title-block">
-        <div class="official-moul report-main-title">${escapeHtml(reportTitle)}</div>
+        <div class="official-moul report-main-title">${escapeHtml(reportTitle)}${settings.committee === 'self' ? ' (ស្វ័យវាយតម្លៃ)' : ''}</div>
         <div class="report-sub-meta">
           ${escapeHtml(settings.round || 'ជុំទី១')} • ឆ្នាំសិក្សា ${escapeHtml(settings.academicYear || '២០២៦-២០២៧')}${type ? ` • ប្រភេទគម្រោង៖ ${escapeHtml(type)}` : ''}
         </div>
       </div>
     </div>
   `;
+}
+
+/** Non-scoring observers of the Self-Evaluation committee, shown under the signatures of its reports. */
+function renderSelfEvalObservers(settings) {
+  const observers = Array.isArray(settings.selfObservers) ? settings.selfObservers : DEFAULT_SELF_EVAL_OBSERVERS;
+  if (!observers.length) return '';
+  return `
+      <div class="official-observers">
+        ${observers
+          .map(
+            (o) => `
+        <div class="sig-col">
+          <div class="sig-role"><strong>${escapeHtml(o.role)}</strong></div>
+          <div class="sig-space"></div>
+          <div class="sig-name">${escapeHtml(o.name)}</div>
+        </div>`
+          )
+          .join('')}
+      </div>`;
 }
 
 function renderOfficialFooter(settings) {
@@ -346,6 +372,7 @@ function renderOfficialFooter(settings) {
         <div class="sig-space"></div>
         <div class="sig-name">${escapeHtml(settings.chairName || '')}</div>
       </div>
+      ${settings.committee === 'self' ? renderSelfEvalObservers(settings) : ''}
     </div>
   `;
 }
@@ -1033,35 +1060,24 @@ function appendResultReportSheets(wb, agg, settings) {
   });
 }
 
-/**
- * Build the 9-sheet workbook object (pure helper so it can be unit-tested in Node & downloaded in browser).
- */
-export function buildMultiSheetWorkbook(allProjects, users, supportAssignments, settings) {
-  if (!window.XLSX) {
-    throw new Error('មិនអាចផ្ទុកបណ្ណាល័យ SheetJS (XLSX) បានទេ។');
-  }
-
-  const agg = computeReportAggregates(allProjects, users, supportAssignments, settings);
-  const wb = window.XLSX.utils.book_new();
-  const projectType = matchModuleFromType(settings.projectType);
-
-  // Sheet 1: បញ្ជីចុះឈ្មោះ និងលទ្ធផល (Report 4: grouped by project type, ranked within each type)
-  const s1Header = [
+/** Report 4 sheet: grouped by project type, 4-tier order, ranks independent per type (and committee). */
+function appendResultsSheet(wb, projects, name, observers = null) {
+  const header = [
     'ល.រ', 'លេខកូដ', 'សាខា', 'ជុំ', 'មុខវិជ្ជា (KM)', 'Subject (EN)',
     'គ្រូដឹកនាំ (KM)', 'Mentor (EN)', 'ប្រធានបទ (KM)', 'Topic (EN)',
     'ប្រភេទគម្រោង', 'សិស្សចូលរួម', 'ចំនួនសិស្ស', 'ការងារគម្រោង',
     'គ.ក ទី១', 'ពិន្ទុទី១', 'គ.ក ទី២', 'ពិន្ទុទី២',
     'មធ្យមភាគ', 'ដកពិន្ទុ', 'ពិន្ទុសរុប', 'លទ្ធផល', 'ចំណាត់ថ្នាក់', 'Link របាយការណ៍',
   ];
-  const s1Rows = [s1Header];
-  const s1Merges = [];
-  let s1Idx = 1;
-  for (const g of buildTypeRankedResultGroups(agg.projects)) {
-    s1Merges.push(mergeRow(s1Rows.length, s1Header.length));
-    s1Rows.push([typeGroupLabel(g)]);
+  const rows = [header];
+  const merges = [];
+  let idx = 1;
+  for (const g of buildTypeRankedResultGroups(projects)) {
+    merges.push(mergeRow(rows.length, header.length));
+    rows.push([typeGroupLabel(g)]);
     for (const p of g.projects) {
-      s1Rows.push([
-        s1Idx++, p.code, p.campus, p.round, p.subjectKm, p.subjectEn,
+      rows.push([
+        idx++, p.code, p.campus, p.round, p.subjectKm, p.subjectEn,
         p.mentorNameKm, p.mentorNameEn, p.topicKm, p.topicEn,
         p.projectType,
         (p.students || []).map((s) => `${s.nameKm || s.nameEn} (${s.className || '-'})`).join('; '),
@@ -1074,16 +1090,39 @@ export function buildMultiSheetWorkbook(allProjects, users, supportAssignments, 
       ]);
     }
   }
-  const ws1 = window.XLSX.utils.aoa_to_sheet(s1Rows);
-  ws1['!merges'] = s1Merges;
-  ws1['!cols'] = [
+  if (observers?.length) {
+    rows.push([]);
+    rows.push(['អ្នកសង្កេតការណ៍ (មិនដាក់ពិន្ទុ)']);
+    for (const o of observers) rows.push(['', o.role, o.name]);
+  }
+  const ws = window.XLSX.utils.aoa_to_sheet(rows);
+  ws['!merges'] = merges;
+  ws['!cols'] = [
     { wch: 5 }, { wch: 12 }, { wch: 7 }, { wch: 8 }, { wch: 18 }, { wch: 18 },
     { wch: 18 }, { wch: 16 }, { wch: 32 }, { wch: 28 },
     { wch: 16 }, { wch: 32 }, { wch: 9 }, { wch: 18 },
     { wch: 16 }, { wch: 9 }, { wch: 16 }, { wch: 9 },
     { wch: 10 }, { wch: 9 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 28 },
   ];
-  window.XLSX.utils.book_append_sheet(wb, ws1, 'បញ្ជីចុះឈ្មោះ និងលទ្ធផល');
+  window.XLSX.utils.book_append_sheet(wb, ws, name);
+}
+
+/**
+ * Build the 9-sheet workbook object (pure helper so it can be unit-tested in Node & downloaded in browser).
+ */
+export function buildMultiSheetWorkbook(allProjects, users, supportAssignments, settings) {
+  if (!window.XLSX) {
+    throw new Error('មិនអាចផ្ទុកបណ្ណាល័យ SheetJS (XLSX) បានទេ។');
+  }
+
+  // The General sheets never contain Self-Evaluation projects, whatever the preview toggle shows
+  settings = { ...settings, committee: 'general' };
+  const agg = computeReportAggregates(allProjects, users, supportAssignments, settings);
+  const wb = window.XLSX.utils.book_new();
+  const projectType = matchModuleFromType(settings.projectType);
+
+  // Sheet 1: បញ្ជីចុះឈ្មោះ និងលទ្ធផល (Report 4: grouped by project type, ranked within each type)
+  appendResultsSheet(wb, agg.projects, 'បញ្ជីចុះឈ្មោះ និងលទ្ធផល');
 
   // Sheet 2: គណៈកម្មការវាយតម្លៃ
   const s2Rows = [
@@ -1148,6 +1187,13 @@ export function buildMultiSheetWorkbook(allProjects, users, supportAssignments, 
   window.XLSX.utils.book_append_sheet(wb, ws4, 'ស្ថិតិសរុប');
 
   appendResultReportSheets(wb, agg, settings);
+
+  // Self-Evaluation projects get their own sheet (same filters, independent ranks)
+  const selfProjects = getFilteredReportProjects(allProjects, { ...settings, committee: 'self' });
+  if (selfProjects.length) {
+    const observers = Array.isArray(settings.selfObservers) ? settings.selfObservers : DEFAULT_SELF_EVAL_OBSERVERS;
+    appendResultsSheet(wb, selfProjects, 'ស្វ័យវាយតម្លៃ', observers);
+  }
 
   const safeCampus = settings.campus || 'ALL';
   const safeRound = (settings.round || 'ជុំទី១').replace(/\s+/g, '');

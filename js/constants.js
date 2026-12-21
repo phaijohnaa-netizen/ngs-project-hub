@@ -350,6 +350,41 @@ export function canonicalSubjectKm(kmName) {
 }
 
 /**
+ * Subjects (by canonical subjectKm) that have their own Self-Evaluation committee and their own
+ * rubric. They are detached from the General committee and the General rubric.
+ */
+export const SELF_EVAL_SUBJECTS = ['អក្សរសាស្រ្តខ្មែរ', 'ភាសាអង់គ្លេស', 'Bakery'];
+
+/**
+ * Project types that are Self-Evaluation by themselves (value = rubric key). Only unambiguous types:
+ * ផលិតផល / ពិសោធន៍ / ស្រាវជ្រាវ and the speech / debate / reading / author types are shared with the
+ * General committee, so they are never listed here.
+ */
+export const SELF_EVAL_PROJECT_TYPES = {
+  ដុតនំ: 'bakery',
+  Bakery: 'bakery',
+};
+
+const SELF_EVAL_TYPE_LOOKUP = new Map(
+  Object.entries(SELF_EVAL_PROJECT_TYPES).map(([type, key]) => [moduleMatchKey(type).toLowerCase(), key])
+);
+
+/** Rubric key ('bakery', ...) when the project's projectType or module is a Self-Evaluation type, else ''. */
+export function getSelfEvalTypeKey(project) {
+  for (const text of [project?.projectType, project?.module]) {
+    const key = SELF_EVAL_TYPE_LOOKUP.get(moduleMatchKey(text).toLowerCase());
+    if (key) return key;
+  }
+  return '';
+}
+
+/** 'self' when the subject is a Self-Evaluation subject or the project type is a Self-Evaluation type, otherwise 'general'. */
+export function getCommitteeModule(project) {
+  if (SELF_EVAL_SUBJECTS.includes(canonicalSubjectKm(project?.subjectKm))) return 'self';
+  return getSelfEvalTypeKey(project) ? 'self' : 'general';
+}
+
+/**
  * Related subjects (មុខវិជ្ជាដែលពាក់ព័ន្ធ) for strict evaluator assignment.
  * Built from 3 clusters (members are related to each other) plus bridge links.
  * Keys and values are canonical SUBJECTS[].km; a subject is never related to itself

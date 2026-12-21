@@ -292,7 +292,8 @@ service cloud.firestore {
       allow read: if isRegistered();
       // Registration lock can be toggled by system_admin or project_lead; system settings only by system_admin
       allow write: if isSystemAdmin()
-                   || (settingId == 'registration' && isProjectLead());
+                   || (settingId == 'registration' && isProjectLead())
+                   || (settingId == 'committee_pools' && isCommitteeManager());
     }
 
     // ==================== MENTOR REPORTS COLLECTION (ngs_mentor_reports) ====================

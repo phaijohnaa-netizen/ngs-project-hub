@@ -1217,6 +1217,34 @@ export const dbAdapter = {
     return structuredClone(record);
   },
 
+  /**
+   * Evaluator pools of the two committees (ngs_settings/committee_pools).
+   * Shape: { general: { evaluatorIds }, self: { evaluatorIds, observers: [{ role, name }] } }.
+   * Returns null when nothing has been saved yet.
+   */
+  async getCommitteePools() {
+    if (isUsingDemoMode()) {
+      return JSON.parse(localStorage.getItem('ngs_hub_committee_pools_v1') || 'null');
+    }
+    const ctx = await initFirebaseIfConfigured();
+    const snap = await ctx.fsMod.getDoc(ctx.fsMod.doc(ctx.db, FIRESTORE_COLLECTIONS.settings, 'committee_pools'));
+    return snap.exists() ? { ...snap.data() } : null;
+  },
+
+  async saveCommitteePools(pools) {
+    const record = { ...pools, id: 'committee_pools', updatedAt: new Date().toISOString() };
+    if (isUsingDemoMode()) {
+      writeLocalData('ngs_hub_committee_pools_v1', record);
+      return structuredClone(record);
+    }
+    const ctx = await initFirebaseIfConfigured();
+    await settleWrite(
+      ctx.fsMod.setDoc(ctx.fsMod.doc(ctx.db, FIRESTORE_COLLECTIONS.settings, 'committee_pools'), record, { merge: true }),
+      { collections: ['settings'] }
+    );
+    return structuredClone(record);
+  },
+
   async refreshAll() {
     clearMemoryCache();
     // Mentor reports carry photos: only drop the copy, so the report page reads them again when opened

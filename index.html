@@ -637,7 +637,8 @@
           <div class="card toolbar-card">
             <div class="committee-top-bar">
               <div class="subtab-bar">
-                <button type="button" class="subtab-btn active" data-committee-tab="evaluators">⚖️ គណៈកម្មការវាយតម្លៃ (Evaluator Auto-Assign)</button>
+                <button type="button" class="subtab-btn active" data-committee-tab="evaluators">⚖️ គណៈកម្មការវាយតម្លៃរួម (General)</button>
+                <button type="button" class="subtab-btn" data-committee-tab="self">🎓 គណៈកម្មការស្វ័យវាយតម្លៃ (Self-Evaluation)</button>
                 <button type="button" class="subtab-btn" data-committee-tab="support">🤝 គណៈកម្មការជួយគាំទ្រ (Support Committee)</button>
               </div>
               <div class="filters-row">
@@ -719,6 +720,79 @@
                     </tr>
                   </thead>
                   <tbody id="workload-summary-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB C: SELF-EVALUATION COMMITTEE (Khmer / English / Bakery) -->
+          <div id="committee-tab-self" class="hidden">
+            <div class="card pool-card">
+              <div class="pool-header">
+                <div>
+                  <h3 class="kh-heading section-title">ជ្រើសរើសបញ្ជីគណៈកម្មការស្វ័យវាយតម្លៃ (Self-Evaluation Pool)</h3>
+                  <p class="text-muted small">ចាត់តាំងតាមមុខវិជ្ជាខ្លួនឯងជាមុន រួចមុខវិជ្ជាពាក់ព័ន្ធ (មិនយកមុខវិជ្ជាមិនពាក់ព័ន្ធ) • មិនវាយតម្លៃក្រុមខ្លួនដឹកនាំ និង គ.ក ទី១ ≠ គ.ក ទី២។</p>
+                </div>
+                <div class="pool-actions">
+                  <span class="badge badge-primary" id="self-eval-pool-count">គណៈកម្មការ៖ 0 នាក់</span>
+                  <span class="badge badge-success" id="self-eval-eligible-count">គម្រោងអាចវាយតម្លៃបាន៖ 0</span>
+                  <button type="button" id="self-eval-select-all-btn" class="btn btn-outline btn-sm">ជ្រើសទាំងអស់</button>
+                  <button type="button" id="self-eval-clear-all-btn" class="btn btn-outline btn-sm">ដកទាំងអស់</button>
+                  <button type="button" id="self-auto-assign-btn" class="btn btn-primary">⚡ ចាត់តាំងស្វ័យប្រវត្តិ</button>
+                </div>
+              </div>
+              <div id="self-evaluator-pool-grid" class="pool-grid"></div>
+            </div>
+
+            <div class="card" id="self-observers-card" style="padding:12px 16px;">
+              <strong>👥 ប្រធាន / អនុប្រធាន (អ្នកសង្កេតការណ៍ — មិនដាក់ពិន្ទុ)</strong>
+              <div id="self-observers-list" class="small" style="margin-top:6px;"></div>
+            </div>
+
+            <div id="self-assign-warnings" class="card" hidden style="border-left:4px solid #d97706;padding:12px 16px;"></div>
+
+            <!-- Official 8-Column Assignment Table -->
+            <div class="card table-card">
+              <div class="card-section-header">
+                <h3 class="kh-heading section-title">តារាងចាត់តាំងគណៈកម្មការស្វ័យវាយតម្លៃ — អក្សរសាស្រ្តខ្មែរ • ភាសាអង់គ្លេស • Bakery (អាចប្តូរដោយដៃបាន)</h3>
+              </div>
+              <div class="table-responsive">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>ល.រ</th>
+                      <th>លេខកូដសម្គាល់</th>
+                      <th>មុខវិជ្ជា</th>
+                      <th>ឈ្មោះគ្រូដឹកនាំ</th>
+                      <th>ប្រធានបទ</th>
+                      <th>ការងារគម្រោង</th>
+                      <th>គណៈកម្មការវាយតម្លៃទី១</th>
+                      <th>គណៈកម្មការវាយតម្លៃទី២</th>
+                    </tr>
+                  </thead>
+                  <tbody id="self-committee-projects-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Workload Summary Panel -->
+            <div class="card table-card">
+              <div class="card-section-header">
+                <h3 class="kh-heading section-title">សេចក្តីសង្ខេបបន្ទុកការងារគណៈកម្មការវាយតម្លៃ (Workload Summary)</h3>
+              </div>
+              <div class="table-responsive">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>ល.រ</th>
+                      <th>ឈ្មោះគណៈកម្មការវាយតម្លៃ</th>
+                      <th>មុខវិជ្ជា</th>
+                      <th>គ.ក វាយតម្លៃទី១</th>
+                      <th>គ.ក វាយតម្លៃទី២</th>
+                      <th>ចំនួនក្លឹបសរុប</th>
+                    </tr>
+                  </thead>
+                  <tbody id="self-workload-summary-tbody"></tbody>
                 </table>
               </div>
             </div>
@@ -878,6 +952,13 @@
                 <select id="rep-round" class="input-control">
                   <option value="ជុំទី១">ជុំទី១</option>
                   <option value="ជុំទី២">ជុំទី២</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="rep-committee">គណៈកម្មការ (Committee)</label>
+                <select id="rep-committee" class="input-control">
+                  <option value="general">វាយតម្លៃរួម</option>
+                  <option value="self">ស្វ័យវាយតម្លៃ</option>
                 </select>
               </div>
               <div class="form-group">
@@ -1511,7 +1592,7 @@
        Add new js/ modules to the list below. -->
   <script>
     (() => {
-      const APP_VERSION = '2026-12-12.15';
+      const APP_VERSION = '2026-12-21.2';
       const modules = [
         'app', 'auth', 'constants', 'db', 'evaluators', 'firebase-config',
         'importer', 'khmer-date', 'projects', 'reports', 'rubrics', 'scoring', 'ui-effects',

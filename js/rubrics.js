@@ -4,7 +4,7 @@
  * Item ids are saved with the scores: never renumber or reuse them.
  */
 
-import { inferProjectModule } from './constants.js';
+import { canonicalSubjectKm, getCommitteeModule, getSelfEvalTypeKey, inferProjectModule } from './constants.js';
 
 const buildItems = (prefix, max, labels) =>
   labels.map((labelKm, i) => ({ id: `${prefix}_${String(i + 1).padStart(2, '0')}`, no: i + 1, labelKm, max }));
@@ -108,9 +108,42 @@ const VIDEO_PART = {
 };
 
 /**
+ * Self-Evaluation rubrics (one per subject), detached from the General 3-part rubric and the legacy
+ * Part A/B form. `null` = the official criteria have not been added yet.
+ * Expected future shape (same as the General rubric, plus the scale):
+ *   { type: 'khmer', normalizeTo: 100, parts: [{ key, titleKm, weight?, items: [{ id, no, labelKm, max }] }] }
+ * Item ids must be prefixed per rubric (kh_ / en_ / ba_) and never renumbered once scores are saved.
+ * The final score must stay on the 0-100 scale so the -20 penalty and the 50 pass mark keep working.
+ */
+export const SELF_EVAL_RUBRICS = {
+  khmer: null,
+  english: null,
+  bakery: null,
+};
+
+const SELF_EVAL_RUBRIC_KEY_BY_SUBJECT = {
+  អក្សរសាស្រ្តខ្មែរ: 'khmer',
+  ភាសាអង់គ្លេស: 'english',
+  Bakery: 'bakery',
+};
+
+/** 'khmer' | 'english' | 'bakery' for a Self-Evaluation project (subject first, then project type), otherwise 'general'. */
+export function getRubricKey(project) {
+  return SELF_EVAL_RUBRIC_KEY_BY_SUBJECT[canonicalSubjectKm(project?.subjectKm)] || getSelfEvalTypeKey(project) || 'general';
+}
+
+/** The Self-Evaluation rubric of a project, or null for General projects / rubrics not added yet. */
+export function getSelfEvalRubric(project) {
+  const key = getRubricKey(project);
+  return key === 'general' ? null : SELF_EVAL_RUBRICS[key] || null;
+}
+
+/**
  * The 3-part rubric for a project, or null for project types that still use direct score entry.
+ * Self-Evaluation subjects never use it, whatever their project type.
  */
 export function getThreePartRubric(project) {
+  if (getCommitteeModule(project) === 'self') return null;
   const type = inferProjectModule(project?.module, project?.projectType);
   if (!Object.hasOwn(TYPE_PARTS, type)) return null;
   return { type, parts: [REPORT_PART, TYPE_PARTS[type], VIDEO_PART] };

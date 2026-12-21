@@ -11,6 +11,7 @@
 import { dbAdapter } from './firebase-config.js';
 import {
   canonicalSubjectKm,
+  getCommitteeModule,
   getSubjectByKm,
   getSubjectRelation,
   isEligibleForEvaluation,
@@ -94,7 +95,9 @@ export function deduplicateUsersPool(users = [], campusFilter = '') {
  * Each option carries `relation` ('own' | 'related' | 'unrelated') and the list is
  * ordered own → related → unrelated.
  */
-export function getAllowedEvaluatorsForSlot(project, slot, evaluatorPool = []) {
+export function getAllowedEvaluatorsForSlot(project, slot, evaluatorPool = [], module = getCommitteeModule(project)) {
+  // A project only belongs to one committee: nobody is allowed on it from the other module's table
+  if (getCommitteeModule(project) !== module) return [];
   const otherId = slot === 1 ? project.evaluator2Id : project.evaluator1Id;
   const rank = { own: 0, related: 1, unrelated: 2 };
   return deduplicateUsersPool(evaluatorPool)
@@ -117,10 +120,15 @@ export function isScoredProject(p) {
  * projects are touched.
  * Returns { projects, warnings } — warnings list projects with unfilled slots and why.
  */
-export function computeAutoAssignments(projects = [], selectedEvaluators = [], round = '') {
+export function computeAutoAssignments(projects = [], selectedEvaluators = [], round = '', module = 'general') {
   const inScope = projects
     .map(normalizeProjectRecord)
-    .filter((p) => (!round || p.round === round) && isEligibleForEvaluation(p.evalStatus));
+    .filter(
+      (p) =>
+        (!round || p.round === round) &&
+        getCommitteeModule(p) === module &&
+        isEligibleForEvaluation(p.evalStatus)
+    );
 
   if (inScope.length === 0) {
     throw new Error('មិនមានគម្រោងដែលមានស្ថានភាព "វាយតម្លៃបាន" សម្រាប់ចាត់តាំងទេ។');
@@ -250,7 +258,7 @@ const SUPPORT_FIELDS = ['supportCommitteeId', 'supportCommitteeName', 'updatedAt
  * Run Auto-Assign and persist all updated projects in a single batch write.
  * `confirmPlan({ assign, replace, skipped })` must approve first; returns null when it does not.
  */
-export async function runAutoAssignEvaluators(selectedEvaluatorIds = [], round = '', actor, { confirmPlan } = {}) {
+export async function runAutoAssignEvaluators(selectedEvaluatorIds = [], round = '', actor, { confirmPlan, module = 'general' } = {}) {
   if (!canManageCommittee(actor)) {
     throw new Error('មានតែប្រធាន និងអនុប្រធានប៉ុណ្ណោះដែលអាចចាត់តាំងគណៈកម្មការបាន។');
   }
@@ -263,12 +271,12 @@ export async function runAutoAssignEvaluators(selectedEvaluatorIds = [], round =
   const idSet = new Set(selectedEvaluatorIds);
   const selectedEvaluators = allUsers.filter((u) => idSet.has(u.id));
 
-  const planPreview = computeAutoAssignments(allProjects, selectedEvaluators, round);
+  const planPreview = computeAutoAssignments(allProjects, selectedEvaluators, round, module);
   const planned = planPreview.projects;
   const plannedIds = new Set(planned.map((p) => p.id));
   const inScope = allProjects
     .map(normalizeProjectRecord)
-    .filter((p) => (!round || p.round === round) && isEligibleForEvaluation(p.evalStatus));
+    .filter((p) => (!round || p.round === round) && getCommitteeModule(p) === module && isEligibleForEvaluation(p.evalStatus));
   const approved = confirmPlan && (await confirmPlan({
     assign: planned.length,
     warnings: planPreview.warnings,
@@ -279,7 +287,7 @@ export async function runAutoAssignEvaluators(selectedEvaluatorIds = [], round =
 
   // Read again: a score may have arrived while the question was open
   const final = computeAutoAssignments(
-    await dbAdapter.getCollection('projects', true), selectedEvaluators, round
+    await dbAdapter.getCollection('projects', true), selectedEvaluators, round, module
   );
   const updatedProjects = final.projects;
   await dbAdapter.mergeCollectionBatch(
@@ -874,4 +882,42 @@ export async function applyBTSupportCommitteePreset(round = 'ជុំទី១'
     createdCommitteeUsers,
     skippedSelfMentors,
   };
+}
+
+// ==================== COMMITTEE POOLS (ngs_settings/committee_pools) ====================
+
+/** Non-scoring observers (ប្រធាន/អនុប្រធាន) of the Self-Evaluation committee, used until a pool is saved. */
+export const DEFAULT_SELF_EVAL_OBSERVERS = [
+  { role: 'ប្រធាន', name: 'ថៃ ប៊ុនថែ' },
+  { role: 'អនុប្រធាន', name: 'ស៊ិ លេញ' },
+  { role: 'អនុប្រធាន', name: 'ផៃ ចន' },
+];
+
+/** Complete, well-formed pools object (also for a missing or older document). */
+export function normalizeCommitteePools(raw) {
+  const ids = (list) => (Array.isArray(list) ? list.filter((id) => typeof id === 'string' && id) : []);
+  const observers = Array.isArray(raw?.self?.observers)
+    ? raw.self.observers
+        .map((o) => ({ role: String(o?.role || '').trim(), name: String(o?.name || '').trim() }))
+        .filter((o) => o.name)
+    : DEFAULT_SELF_EVAL_OBSERVERS.map((o) => ({ ...o }));
+  return {
+    general: { evaluatorIds: ids(raw?.general?.evaluatorIds) },
+    self: { evaluatorIds: ids(raw?.self?.evaluatorIds), observers },
+  };
+}
+
+export async function loadCommitteePools() {
+  return normalizeCommitteePools(await dbAdapter.getCommitteePools());
+}
+
+/** Save one module's evaluator ids; the other module's pool and the observers are kept as stored. */
+export async function saveCommitteePool(module, evaluatorIds, actor) {
+  if (!canManageCommittee(actor)) {
+    throw new Error('មានតែប្រធាន និងអនុប្រធានប៉ុណ្ណោះដែលអាចរក្សាទុកបញ្ជីគណៈកម្មការបាន។');
+  }
+  const key = module === 'self' ? 'self' : 'general';
+  const pools = await loadCommitteePools();
+  pools[key].evaluatorIds = [...new Set(evaluatorIds)];
+  return dbAdapter.saveCommitteePools(pools);
 }
