@@ -586,6 +586,7 @@ async function loadAllData(forceRefresh = false) {
       showToast('បានធ្វើបច្ចុប្បន្នភាពទិន្នន័យរួចរាល់!', 'success');
     }
   } catch (err) {
+    console.error('loadAllData failed:', err);
     showToast(err.message || 'មានបញ្ហាក្នុងការទាញទិន្នន័យ', 'danger');
   }
 }
@@ -1655,7 +1656,7 @@ function renderCommitteeView() {
 
 function renderEvaluatorCommitteeTab(round, module = 'general') {
   const pfx = module === 'self' ? 'self-' : '';
-  const selectedIds = module === 'self' ? state.selectedSelfEvaluatorIds : selectedIds;
+  const selectedIds = module === 'self' ? state.selectedSelfEvaluatorIds : state.selectedEvaluatorIds;
   const campus = $('committee-campus')?.value || '';
   const poolUsers = deduplicateUsersPool(state.users, campus);
   const roundProjects = state.allProjects.filter(
