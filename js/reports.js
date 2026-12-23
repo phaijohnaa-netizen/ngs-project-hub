@@ -478,8 +478,74 @@ export function getTemplateOrientation(templateId) {
   return ['report1', 'report4', 'report5', 'report6', 'report9'].includes(templateId) ? 'landscape' : 'portrait';
 }
 
+// ==================== PRINT-ONLY PROJECT STATUS FILTER (Reports 3-9) ====================
+// Never used by the Excel export, which always contains every project.
+const STATUS_FILTERS = {
+  normal: { tier: 0, label: 'គម្រោងវាយតម្លៃបាន' },
+  penalized: { tier: 1, label: 'គម្រោងដក ២០%' },
+  pending: { tier: 2, label: 'រង់ចាំពិនិត្យ' },
+  not_evaluable: { tier: 3, label: 'គម្រោងមិនអាចវាយតម្លៃបាន' },
+};
+
+function readStatusFilter(settings) {
+  const value = settings?.statusFilter ?? (typeof document !== 'undefined' ? document.getElementById('rep-status-filter')?.value : '');
+  return Object.hasOwn(STATUS_FILTERS, value) ? value : 'all';
+}
+
+/** Keep one status tier. Ranks were already set on the full committee list, so they are kept as they are. */
+function filterByStatus(projects, filter) {
+  return projects.filter((p) => getEvalTier(p) === STATUS_FILTERS[filter].tier);
+}
+
+/** Re-derive the counts shown on Reports 3-9 for a filtered project list. */
+function applyStatusFilterToAggregates(agg, filter) {
+  const projects = filterByStatus(agg.projects, filter);
+  const countBy = (keyOf) => {
+    const map = new Map();
+    for (const p of projects) map.set(keyOf(p), (map.get(keyOf(p)) || 0) + 1);
+    return map;
+  };
+  const bySubject = Array.from(countBy((p) => p.subjectKm || 'ផ្សេងៗ').entries())
+    .map(([subjectKm, count]) => ({ subjectKm, count }))
+    .sort((a, b) => b.count - a.count || a.subjectKm.localeCompare(b.subjectKm));
+  const byProjectType = Array.from(countBy((p) => p.projectType || 'មិនទាន់កំណត់').entries())
+    .map(([projectType, count]) => ({ projectType, count }))
+    .sort((a, b) => b.count - a.count || a.projectType.localeCompare(b.projectType));
+  const passedCount = projects.filter((p) => p.result === 'ជាប់').length;
+  const failedCount = projects.filter((p) => p.result === 'ធ្លាក់').length;
+  const decidedCount = passedCount + failedCount;
+  return {
+    ...agg,
+    projects,
+    bySubject,
+    byProjectType,
+    mentorEvaluationRows: buildMentorEvaluationRows(projects),
+    subjectResultRows: buildSubjectResultRows(projects),
+    resultTotals: tallyResults(projects),
+    summary: {
+      ...agg.summary,
+      totalClubs: projects.length,
+      scoredCount: projects.filter((p) => p.finalScore !== null).length,
+      passedCount,
+      failedCount,
+      passRate: decidedCount > 0 ? Number(((passedCount / decidedCount) * 100).toFixed(1)) : 0,
+    },
+  };
+}
+
+// The dropdown has no listener in app.js: a change on it re-fires the existing listener of another report setting input, which re-renders the preview.
+if (typeof document !== 'undefined') {
+  document.addEventListener('change', (e) => {
+    if (e.target?.id === 'rep-status-filter') {
+      document.getElementById('rep-year')?.dispatchEvent(new Event('change'));
+    }
+  });
+}
+
 export function renderOfficialReportHtml(templateId, allProjects, users, supportAssignments, settings) {
-  const agg = computeReportAggregates(allProjects, users, supportAssignments, settings);
+  const fullAgg = computeReportAggregates(allProjects, users, supportAssignments, settings);
+  const statusFilter = ['report1', 'report2'].includes(templateId) ? 'all' : readStatusFilter(settings);
+  const agg = statusFilter === 'all' ? fullAgg : applyStatusFilterToAggregates(fullAgg, statusFilter);
   const orientation = getTemplateOrientation(templateId);
 
   let bodyHtml = '';
@@ -860,7 +926,9 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
   } else {
     title = REPORT_TITLES.report4;
     let rowNum = 1;
-    const groupBodies = buildTypeRankedResultGroups(agg.projects)
+    const groupBodies = buildTypeRankedResultGroups(fullAgg.projects)
+      .map((g) => (statusFilter === 'all' ? g : { ...g, projects: filterByStatus(g.projects, statusFilter) }))
+      .filter((g) => statusFilter === 'all' || g.projects.length)
       .map(
         (g) => `
         <tbody>
@@ -932,9 +1000,15 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
     `;
   }
 
+  const filterTitle = statusFilter === 'all' ? '' : ` – ${STATUS_FILTERS[statusFilter].label}`;
+  const emptyNotice = statusFilter !== 'all' && !agg.projects.length
+    ? '<div class="text-center" style="padding:12px 0;"><strong>មិនមានគម្រោងក្នុងប្រភេទស្ថានភាពនេះទេ</strong></div>'
+    : '';
+
   return `
     <div class="official-paper paper-${orientation}${['report2', 'report9'].includes(templateId) ? ` ${templateId}-paper` : ''}">
-      ${renderOfficialHeader(title, settings)}
+      ${renderOfficialHeader(title + filterTitle, settings)}
+      ${emptyNotice}
       ${bodyHtml}
       ${renderOfficialFooter(settings)}
     </div>

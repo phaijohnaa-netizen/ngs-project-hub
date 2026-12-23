@@ -966,6 +966,16 @@
                 <select id="rep-project-type" class="input-control"></select>
               </div>
               <div class="form-group">
+                <label for="rep-status-filter">ប្រភេទស្ថានភាពគម្រោង (សម្រាប់ PDF)</label>
+                <select id="rep-status-filter" class="input-control" autocomplete="off">
+                  <option value="all" selected>ទាំងអស់</option>
+                  <option value="normal">គម្រោងវាយតម្លៃបាន</option>
+                  <option value="penalized">គម្រោងដក ២០%</option>
+                  <option value="pending">រង់ចាំពិនិត្យ</option>
+                  <option value="not_evaluable">គម្រោងមិនអាចវាយតម្លៃបាន</option>
+                </select>
+              </div>
+              <div class="form-group">
                 <label for="rep-year">ឆ្នាំសិក្សា</label>
                 <input type="text" id="rep-year" class="input-control" placeholder="២០២៦-២០២៧" />
               </div>
@@ -1592,7 +1602,7 @@
        Add new js/ modules to the list below. -->
   <script>
     (() => {
-      const APP_VERSION = '2026-12-21.4';
+      const APP_VERSION = '2026-12-23.1';
       const modules = [
         'app', 'auth', 'constants', 'db', 'evaluators', 'firebase-config',
         'importer', 'khmer-date', 'projects', 'reports', 'rubrics', 'scoring', 'ui-effects',
