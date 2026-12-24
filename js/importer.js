@@ -22,6 +22,7 @@ import {
   detectDuplicateStudents,
   evaluateCompleteness,
   generateProjectCode,
+  getInheritedSupport,
   normalizeCampusKey,
   normalizeRoundLabel,
   normalizeStudentKey,
@@ -538,6 +539,8 @@ export async function commitExcelImport(preview, { skipDuplicates = false, user 
   const storedProjects = await dbAdapter.getCollection('projects', true);
   const existingIndex = buildExistingProjectIndexes(storedProjects);
   const seenKeysThisRun = new Set();
+  // New projects (never existing ones) inherit the mentor's Support Committee; import is manager-only
+  const supportDocs = await dbAdapter.getCollection('support').catch(() => []);
 
   for (const row of preview.rows) {
     if (skipDuplicates && row.duplicates.length > 0) {
@@ -608,6 +611,8 @@ export async function commitExcelImport(preview, { skipDuplicates = false, user 
       reportLink: row.reportLink,
       shortList: row.shortList,
     };
+    const inheritedSupport = getInheritedSupport(record, supportDocs);
+    if (inheritedSupport) Object.assign(record, inheritedSupport);
     if (!record.code) {
       await dbAdapter.saveDoc('projects', record);
     } else if (!(await dbAdapter.createProject(record, { keepCode: true }))) {

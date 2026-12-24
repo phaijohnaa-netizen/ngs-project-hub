@@ -482,7 +482,7 @@ export function getTemplateOrientation(templateId) {
 // Never used by the Excel export, which always contains every project.
 const STATUS_FILTERS = {
   normal: { tier: 0, label: 'គម្រោងវាយតម្លៃបាន' },
-  penalized: { tier: 1, label: 'គម្រោងដក ២០%' },
+  penalized: { tier: 1, label: 'គម្រោងដក ២០ ពិន្ទុ' },
   pending: { tier: 2, label: 'រង់ចាំពិនិត្យ' },
   not_evaluable: { tier: 3, label: 'គម្រោងមិនអាចវាយតម្លៃបាន' },
 };

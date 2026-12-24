@@ -360,6 +360,25 @@ export function canScoreProject(user, project) {
   return canManageProjects(user) && project.mentorId !== user.id;
 }
 
+/**
+ * Stage 1 (preliminary screening): the user is the Support Committee member of this project
+ * and is not its mentor. Mirrors `isSupportFor` in firestore.rules.
+ */
+export function isSupportForProject(user, project) {
+  if (!user?.id || !project) return false;
+  return project.supportCommitteeId === user.id && project.mentorId !== user.id;
+}
+
+/**
+ * Who may set the preliminary status of a project: its Support Committee member, or a manager.
+ * Nobody may screen a project they mentor themselves, whatever their role.
+ */
+export function canScreenProject(user, project) {
+  if (!user || !project) return false;
+  if (user.id === project.mentorId) return false;
+  return canManageProjects(user) || isSupportForProject(user, project);
+}
+
 export function isRegistrationLocked(settings) {
   if (!settings) return false;
   if (!settings.isOpen) return true;

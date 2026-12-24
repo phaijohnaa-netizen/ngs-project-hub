@@ -863,7 +863,44 @@
         <section id="view-scoring" class="view-section hidden">
           <div id="scoring-role-banner" class="info-banner scoring-info-bar"></div>
 
-          <div class="stats-grid">
+          <!-- Stage tabs: 1 = preliminary screening (Support Committee), 2 = final scoring (evaluators) -->
+          <div class="card toolbar-card">
+            <div class="subtab-bar" id="scoring-stage-tabs">
+              <button type="button" class="subtab-btn active" data-scoring-stage="screen" id="scoring-stage-btn-screen">១. វាយតម្លៃបឋម (០)</button>
+              <button type="button" class="subtab-btn" data-scoring-stage="final" id="scoring-stage-btn-final">២. វាយតម្លៃគម្រោង (០)</button>
+            </div>
+          </div>
+
+          <!-- Stage 1: summary counters -->
+          <div id="screening-summary" class="stats-grid stats-grid-6">
+            <div class="stat-card stat-card-indigo">
+              <div class="stat-label">សរុបក្លឹប</div>
+              <div class="stat-value stat-indigo" id="screen-stat-total">០</div>
+            </div>
+            <div class="stat-card stat-card-green">
+              <div class="stat-label">វាយតម្លៃបាន</div>
+              <div class="stat-value stat-green" id="screen-stat-ready">០</div>
+            </div>
+            <div class="stat-card stat-card-orange">
+              <div class="stat-label">ដក ២០ ពិន្ទុ</div>
+              <div class="stat-value stat-orange" id="screen-stat-penalized">០</div>
+            </div>
+            <div class="stat-card stat-card-blue">
+              <div class="stat-label">ត្រៀមវាយតម្លៃសម្រេច</div>
+              <div class="stat-value stat-blue" id="screen-stat-prepared">០</div>
+            </div>
+            <div class="stat-card stat-card-gray">
+              <div class="stat-label">រង់ចាំពិនិត្យ</div>
+              <div class="stat-value stat-gray" id="screen-stat-pending">០</div>
+            </div>
+            <div class="stat-card stat-card-red">
+              <div class="stat-label">មិនអាចវាយតម្លៃបាន</div>
+              <div class="stat-value stat-red" id="screen-stat-rejected">០</div>
+            </div>
+          </div>
+
+          <!-- Stage 2: counters of the active committee -->
+          <div id="final-summary" class="stats-grid hidden">
             <div class="stat-card stat-card-indigo">
               <div class="stat-label">គម្រោងត្រូវវាយតម្លៃ</div>
               <div class="stat-value stat-indigo" id="score-stat-total">០</div>
@@ -886,19 +923,50 @@
             <div class="filters-row">
               <input type="text" id="scoring-search" class="input-control search-input" placeholder="ស្វែងរកតាម កូដ, ប្រធានបទ, មុខវិជ្ជា..." />
               <select id="scoring-status" class="input-control">
-                <option value="វាយតម្លៃបាន" selected>វាយតម្លៃបាន</option>
+                <option value="">ទាំងអស់</option>
+                <option value="វាយតម្លៃបាន">វាយតម្លៃបាន</option>
                 <option value="រង់ចាំពិនិត្យ">រង់ចាំពិនិត្យ</option>
                 <option value="មិនអាចវាយតម្លៃបាន">មិនអាចវាយតម្លៃបាន</option>
-                <option value="">ស្ថានភាពទាំងអស់</option>
+              </select>
+              <select id="scoring-sub-filter" class="input-control hidden">
+                <option value="">ទាំងអស់ (ដែលអាចវាយតម្លៃ)</option>
+                <option value="normal">ធម្មតា</option>
+                <option value="penalized">ដក ២០ ពិន្ទុ</option>
               </select>
               <select id="scoring-round" class="input-control">
                 <option value="ជុំទី១">ជុំទី១</option>
                 <option value="ជុំទី២">ជុំទី២</option>
               </select>
+              <button type="button" id="scoring-jump-final-btn" class="btn btn-primary btn-sm hidden">ទៅផ្នែកវាយតម្លៃគម្រោង (០) →</button>
+            </div>
+            <div class="subtab-bar scoring-module-bar hidden" id="scoring-module-tabs">
+              <button type="button" class="subtab-btn active" data-scoring-module="general" id="scoring-module-btn-general">វាយតម្លៃរួម (០)</button>
+              <button type="button" class="subtab-btn" data-scoring-module="self" id="scoring-module-btn-self">ស្វ័យវាយតម្លៃ (០)</button>
             </div>
           </div>
 
-          <div class="card table-card">
+          <!-- Stage 1: preliminary screening table -->
+          <div id="screening-card" class="card table-card">
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>កូដ</th>
+                    <th>មុខវិជ្ជា</th>
+                    <th>ប្រធានបទគម្រោង</th>
+                    <th>គ្រូដឹកនាំ</th>
+                    <th>ស្ថានភាព</th>
+                    <th>កំណត់ចំណាំ</th>
+                    <th>សកម្មភាព</th>
+                  </tr>
+                </thead>
+                <tbody id="screening-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Stage 2: final scoring table -->
+          <div id="final-card" class="card table-card hidden">
             <div class="table-responsive">
               <table class="data-table">
                 <thead>
@@ -970,7 +1038,7 @@
                 <select id="rep-status-filter" class="input-control" autocomplete="off">
                   <option value="all" selected>ទាំងអស់</option>
                   <option value="normal">គម្រោងវាយតម្លៃបាន</option>
-                  <option value="penalized">គម្រោងដក ២០%</option>
+                  <option value="penalized">គម្រោងដក ២០ ពិន្ទុ</option>
                   <option value="pending">រង់ចាំពិនិត្យ</option>
                   <option value="not_evaluable">គម្រោងមិនអាចវាយតម្លៃបាន</option>
                 </select>
@@ -1329,6 +1397,52 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL: PRELIMINARY SCREENING (STAGE 1) ==================== -->
+  <div id="screening-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog modal-md">
+      <div class="modal-header">
+        <h3 id="screening-modal-title" class="kh-heading">វាយតម្លៃបឋមគម្រោង</h3>
+        <button type="button" class="icon-btn modal-close" data-close="screening-modal">&times;</button>
+      </div>
+      <form id="screening-form" class="modal-body">
+        <input type="hidden" id="screen-proj-id" />
+
+        <div id="screen-project-summary" class="detail-grid"></div>
+        <div id="screen-drive-bar" class="completeness-bar badge-info"></div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="screen-eval-status">ស្ថានភាពវាយតម្លៃ</label>
+            <select id="screen-eval-status" class="input-control">
+              <option value="វាយតម្លៃបាន">វាយតម្លៃបាន</option>
+              <option value="រង់ចាំពិនិត្យ">រង់ចាំពិនិត្យ</option>
+              <option value="មិនអាចវាយតម្លៃបាន">មិនអាចវាយតម្លៃបាន</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="screen-penalty-btn">ដកពិន្ទុ</label>
+            <div class="input-with-btn">
+              <button type="button" id="screen-penalty-btn" class="btn btn-outline" aria-pressed="false">ដក ២០ ពិន្ទុ</button>
+              <input type="number" id="screen-penalty-input" class="input-control hidden" min="0" max="100" step="0.5" aria-label="ពិន្ទុដក (កំណត់ដោយខ្លួនឯង)" />
+            </div>
+          </div>
+        </div>
+        <div id="screen-penalty-note" class="alert alert-danger hidden"></div>
+
+        <div class="form-group">
+          <label for="screen-note">កំណត់ចំណាំ (ឧ. យឺត / ខ្វះឯកសារ / មិនអាចវាយតម្លៃបាន)</label>
+          <textarea id="screen-note" class="input-control" rows="4" maxlength="500" placeholder="សរសេរមូលហេតុ ឬកំណត់ចំណាំអំពីការវាយតម្លៃបឋម..."></textarea>
+          <div class="small text-muted" id="screen-note-counter">០ / ៥០០</div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline modal-close" data-close="screening-modal">បោះបង់</button>
+          <button type="submit" id="screen-save-btn" class="btn btn-primary">💾 រក្សាទុកការវាយតម្លៃបឋម</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- ==================== MODAL: DRIVE LINK ==================== -->
   <div id="drive-link-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-dialog modal-md">
@@ -1602,7 +1716,7 @@
        Add new js/ modules to the list below. -->
   <script>
     (() => {
-      const APP_VERSION = '2026-12-23.1';
+      const APP_VERSION = '2026-12-24.1';
       const modules = [
         'app', 'auth', 'constants', 'db', 'evaluators', 'firebase-config',
         'importer', 'khmer-date', 'projects', 'reports', 'rubrics', 'scoring', 'ui-effects',

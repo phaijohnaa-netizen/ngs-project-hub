@@ -670,6 +670,8 @@ body {
 .stat-card-green { border-top-color: var(--success); }
 .stat-card-orange { border-top-color: var(--warning); }
 .stat-card-blue { border-top-color: var(--royal-blue); }
+.stat-card-red { border-top-color: var(--danger); }
+.stat-card-gray { border-top-color: var(--text-muted); }
 
 .stat-label {
   font-size: 13px;
@@ -688,6 +690,13 @@ body {
 .stat-green { color: var(--success); }
 .stat-orange { color: var(--warning); }
 .stat-blue { color: var(--royal-blue); }
+.stat-red { color: var(--danger); }
+.stat-gray { color: var(--text-muted); }
+
+/* Scoring Stage 1 summary: six counters */
+.stats-grid.stats-grid-6 { grid-template-columns: repeat(6, 1fr); }
+.stats-grid-6 .stat-value { font-size: 26px; }
+.scoring-module-bar { margin-top: 12px; }
 
 .small-stat {
   font-size: 16px;
@@ -1163,7 +1172,7 @@ body {
     margin-left: 0;
     width: 100%;
   }
-  .stats-grid { grid-template-columns: repeat(2, 1fr); }
+  .stats-grid, .stats-grid.stats-grid-6 { grid-template-columns: repeat(2, 1fr); }
   .form-grid-4 { grid-template-columns: repeat(2, 1fr); }
   .form-grid-3 { grid-template-columns: repeat(2, 1fr); }
   .importer-controls { grid-template-columns: 1fr; }
@@ -1396,7 +1405,7 @@ body {
   .main-content { padding: 14px; }
   #storage-mode-pill,
   #cloud-sync-status { display: none; }
-  .stats-grid { grid-template-columns: 1fr; }
+  .stats-grid, .stats-grid.stats-grid-6 { grid-template-columns: 1fr; }
   .form-grid-2, .form-grid-3, .form-grid-4, .detail-grid { grid-template-columns: 1fr; }
   .demo-pills { grid-template-columns: 1fr; }
 }

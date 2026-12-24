@@ -5,7 +5,7 @@
 
 import { dbAdapter, draftManager } from './firebase-config.js';
 import { BOOK_REPORT_RUBRIC, EVAL_READY, getCommitteeModule, getEvalTier, VIDEO_PRESENTATION_RUBRIC } from './constants.js';
-import { canManageCommittee, canViewAllScoring, getUserEvaluatorSlot } from './auth.js';
+import { canManageCommittee, canScreenProject, canViewAllScoring, getUserEvaluatorSlot } from './auth.js';
 import { applyEvaluationRules, normalizeProjectRecord } from './projects.js';
 import { getSelfEvalRubric, getThreePartRubric } from './rubrics.js';
 
@@ -174,18 +174,47 @@ export function getScoringProgress(project) {
 }
 
 /**
- * Return projects visible in the Scoring Workspace for the logged-in user:
- * - Admin & Vice-Admin: all projects (the view filters by evaluation status)
- * - Mentor/Evaluator: ONLY projects assigned to them as evaluator1Id or evaluator2Id
+ * Stage 2 (final scoring) projects for the logged-in user. Only projects that passed Stage 1 are listed:
+ * normalized evalStatus === វាយតម្លៃបាន (normal and penalised; legacy "ដក២០ពិន្ទុ" is normalized to it).
+ * - Admin, Chair & Vice-Chair: every such project
+ * - Everyone else: ONLY projects assigned to them as evaluator1Id or evaluator2Id
  *   (NEVER their own mentored projects)
  */
 export function getScoringProjectsForUser(allProjects = [], user, round = '') {
   const ranked = recalculateRanksByRound(allProjects);
-  const inRound = ranked.filter((p) => !round || p.round === round);
+  const inRound = ranked.filter((p) => (!round || p.round === round) && p.evalStatus === EVAL_READY);
 
   if (canViewAllScoring(user)) return inRound;
 
   return inRound.filter((p) => getUserEvaluatorSlot(user, p) !== null);
+}
+
+/**
+ * Stage 1 (preliminary screening) projects for the logged-in user, any evalStatus:
+ * the projects whose Support Committee member they are, or every project for a manager,
+ * never one they mentor themselves (see canScreenProject).
+ */
+export function getScreeningProjectsForUser(allProjects = [], user, round = '') {
+  return recalculateRanksByRound(allProjects).filter(
+    (p) => (!round || p.round === round) && canScreenProject(user, p)
+  );
+}
+
+/**
+ * Counters of the Stage 1 summary bar. `prepared` = ready (normal + penalised) projects.
+ * Tiers come from getEvalTier, so legacy and blank statuses follow the same rules as the reports.
+ */
+export function getScreeningSummary(projects = []) {
+  const summary = { total: projects.length, ready: 0, penalized: 0, prepared: 0, pending: 0, rejected: 0 };
+  for (const p of projects) {
+    const tier = getEvalTier(normalizeProjectRecord(p));
+    if (tier === 0) summary.ready++;
+    else if (tier === 1) summary.penalized++;
+    else if (tier === 2) summary.pending++;
+    else summary.rejected++;
+  }
+  summary.prepared = summary.ready + summary.penalized;
+  return summary;
 }
 
 /**
@@ -202,6 +231,12 @@ export async function submitProjectScore({ projectId, slot, score, comment = '',
   // Strict conflict check: mentor can NEVER score their own mentored project
   if (target.mentorId && target.mentorId === actor.id) {
     throw new Error('គ្រូដឹកនាំមិនអាចដាក់ពិន្ទុគម្រោងដែលខ្លួនដឹកនាំបានទេ។');
+  }
+
+  // Stage 2 gate: only a project that passed the preliminary screening can be scored
+  // (a stale tab must not score a club the Support Committee has just moved out of វាយតម្លៃបាន)
+  if (target.evalStatus !== EVAL_READY) {
+    throw new Error('គម្រោងនេះមិនមានស្ថានភាព "វាយតម្លៃបាន" ទេ ដូច្នេះមិនអាចដាក់ពិន្ទុបានទេ។ សូមរង់ចាំការវាយតម្លៃបឋមរួចរាល់។');
   }
 
   // Self-Evaluation subjects have their own rubric; until it is added no score can be entered

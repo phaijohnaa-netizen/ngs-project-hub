@@ -798,7 +798,7 @@ export async function applyBTSupportCommitteePreset(round = 'ជុំទី១'
   }
 
   const [projects, users, existingSupport] = await Promise.all([
-    dbAdapter.getCollection('projects'),
+    dbAdapter.getCollection('projects', true),
     dbAdapter.getCollection('users'),
     dbAdapter.getCollection('support'),
   ]);
@@ -808,6 +808,7 @@ export async function applyBTSupportCommitteePreset(round = 'ជុំទី១'
   let createdCommitteeUsers = 0;
 
   const mentorToSupportMap = new Map();
+  const presetNameByKey = new Map(); // normalized key -> the name as written in the preset
   let idx = 1;
   for (const group of BT_2026_2027_SUPPORT_PRESET) {
     const supKey = normalizeKhmerNameKey(group.supportNameKm);
@@ -834,30 +835,30 @@ export async function applyBTSupportCommitteePreset(round = 'ជុំទី១'
     }
 
     for (const mName of group.mentors) {
-      mentorToSupportMap.set(normalizeKhmerNameKey(mName), supUser);
+      const key = normalizeKhmerNameKey(mName);
+      mentorToSupportMap.set(key, supUser);
+      presetNameByKey.set(key, mName);
     }
   }
 
   const mentorRows = groupMentorsForSupport(projects, existingSupport, round);
   const docsToSave = [];
+  const projectPatches = [];
   const skippedSelfMentors = [];
+  const matchedPresetKeys = new Set();
+  const unmatchedMentorNames = [];
 
   for (const m of mentorRows) {
+    // Exact match only (whitespace ignored): a guessed match could hand a club to the wrong teacher
     const mKey = normalizeKhmerNameKey(m.mentorNameKm);
-    let matchedSupport = mentorToSupportMap.get(mKey);
-
-    if (!matchedSupport) {
-      for (const [presetKey, supUser] of mentorToSupportMap.entries()) {
-        if (presetKey && mKey && (mKey.endsWith(presetKey) || presetKey.endsWith(mKey))) {
-          matchedSupport = supUser;
-          break;
-        }
-      }
-    }
+    const matchedSupport = mKey ? mentorToSupportMap.get(mKey) : undefined;
+    if (matchedSupport) matchedPresetKeys.add(mKey);
+    else unmatchedMentorNames.push(m.mentorNameKm);
 
     if (matchedSupport && isOwnSupportProject(m, matchedSupport)) {
       skippedSelfMentors.push(m.mentorNameKm);
     } else if (matchedSupport) {
+      const supportName = matchedSupport.nameKm || matchedSupport.nameEn;
       docsToSave.push({
         id: `sup_${round}_${m.mentorId}`,
         round,
@@ -866,21 +867,50 @@ export async function applyBTSupportCommitteePreset(round = 'ជុំទី១'
         subjectKm: m.subjectKm,
         clubCount: m.clubCount,
         supportCommitteeId: matchedSupport.id,
-        supportCommitteeName: matchedSupport.nameKm || matchedSupport.nameEn,
+        supportCommitteeName: supportName,
         updatedAt: new Date().toISOString(),
       });
+
+      // Stage 1 reads supportCommitteeId from the project itself, so the preset must write it there too
+      // (a project the member mentors personally is never given to them).
+      for (const raw of projects) {
+        const p = normalizeProjectRecord(raw);
+        if (p.round !== round || (p.mentorId || p.mentorNameKm || p.mentorNameEn) !== m.mentorId) continue;
+        if (isOwnSupportProject(p, matchedSupport)) continue;
+        projectPatches.push({
+          id: p.id,
+          supportCommitteeId: matchedSupport.id,
+          supportCommitteeName: supportName,
+          updatedAt: new Date().toISOString(),
+        });
+      }
     }
   }
 
   if (docsToSave.length > 0) {
     await dbAdapter.saveCollectionBatch('support', docsToSave);
   }
+  // One patch per project (a mentor can appear in two rows when older data was split)
+  const uniquePatches = Array.from(new Map(projectPatches.map((patch) => [patch.id, patch])).values());
+  if (uniquePatches.length > 0) {
+    // Only the support fields, so scores, status and notes are never touched
+    await dbAdapter.mergeCollectionBatch('projects', uniquePatches);
+  }
+
+  // Preset names no project mentor matched exactly, and project mentors the preset does not list:
+  // both are left untouched (a stored assignment is neither rewritten nor cleared) for a manual assignment.
+  const unmatchedPresetNames = [...presetNameByKey]
+    .filter(([key]) => !matchedPresetKeys.has(key))
+    .map(([, name]) => name);
 
   return {
+    updatedProjects: uniquePatches.length,
     matchedMentors: docsToSave.length,
     totalMentors: mentorRows.length,
     createdCommitteeUsers,
     skippedSelfMentors,
+    unmatchedPresetNames,
+    unmatchedMentorNames,
   };
 }
 

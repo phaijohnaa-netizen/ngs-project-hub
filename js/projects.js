@@ -8,6 +8,7 @@ import {
   EVAL_PENDING,
   EVAL_READY,
   EVAL_REJECTED,
+  EVAL_STATUSES,
   LEGACY_EVAL_PENALTY_20,
   PROJECT_MODULE_KEYS,
   QUICK_PENALTY,
@@ -16,6 +17,7 @@ import {
   getSubjectCode,
   getSubjectEn,
   inferProjectModule,
+  normalizeKhmerNameKey,
   normalizeText,
   toSafeUrl,
 } from './constants.js';
@@ -25,7 +27,9 @@ import {
   canDeleteProject,
   canEditEvalStatus,
   canEditProject,
+  canManageProjects,
   canResetData,
+  canScreenProject,
   findUserReferences,
   isMentor,
 } from './auth.js';
@@ -184,6 +188,7 @@ export function normalizeProjectRecord(p) {
     evaluator2Name: '',
     supportCommitteeId: '',
     supportCommitteeName: '',
+    supportNote: '',
     score1: null,
     comment1: '',
     score2: null,
@@ -198,6 +203,8 @@ export function normalizeProjectRecord(p) {
     round,
     module,
     projectType,
+    // Stage 1 note: always a string, never confused with the evaluators' comment1/2
+    supportNote: typeof p.supportNote === 'string' ? p.supportNote : '',
     // Pages build HTML from the students list, so it must always be a list of objects
     students: Array.isArray(p.students) ? p.students.filter((s) => s && typeof s === 'object') : [],
   };
@@ -445,6 +452,14 @@ export async function saveProject(projectInput, user, settings, { base = null } 
       updatedAt,
     });
     record.isComplete = evaluateCompleteness(record).isComplete;
+    // Only a manager's new project inherits the mentor's Support Committee. A mentor's own registration
+    // must keep supportCommitteeId '' (firestore.rules: isCleanNewMentorProject), so it waits for a manager.
+    if (canManageProjects(user)) {
+      const inherited = getInheritedSupport(record, await dbAdapter.getCollection('support').catch(() => []));
+      if (inherited) Object.assign(record, inherited);
+    }
+    // supportNote only exists once Stage 1 writes it, so a new document stays valid under older rules too
+    if (!record.supportNote) delete record.supportNote;
     // M11: the form's code comes from this browser's copy; a code taken meanwhile gets the next number
     saved = await checkedOnline(() => dbAdapter.createProject(record));
   }
@@ -475,6 +490,83 @@ export async function updateProjectEvaluation(projectId, updates, user) {
   const saved = await dbAdapter.mergeDocFields('projects', projectId, {
     evalStatus: next.evalStatus,
     penalty: next.penalty,
+    rawAverage: next.rawAverage,
+    finalScore: next.finalScore,
+    result: next.result,
+    updatedAt: new Date().toISOString(),
+  });
+  return normalizeProjectRecord(saved);
+}
+
+/**
+ * Support Committee member already chosen for this project's mentor (`ngs_support` doc
+ * `sup_{round}_{mentorKey}`, mentorKey = mentorId, else the mentor's Khmer / English name).
+ * Returns { supportCommitteeId, supportCommitteeName } or null: no assignment, or it would make the
+ * mentor their own support.
+ */
+export function getInheritedSupport(project, supportDocs = []) {
+  const round = project?.round || 'ជុំទី១';
+  const keys = [project?.mentorId, project?.mentorNameKm, project?.mentorNameEn].filter(Boolean);
+  if (keys.length === 0) return null;
+  const doc = supportDocs.find((d) => d.round === round && d.supportCommitteeId && keys.includes(d.mentorId));
+  if (!doc) return null;
+  const supName = doc.supportCommitteeName || '';
+  const sameName = [project.mentorNameKm, project.mentorNameEn].some(
+    (n) => normalizeKhmerNameKey(n) && normalizeKhmerNameKey(n) === normalizeKhmerNameKey(supName)
+  );
+  if (doc.supportCommitteeId === project.mentorId || sameName) return null;
+  return { supportCommitteeId: doc.supportCommitteeId, supportCommitteeName: supName };
+}
+
+export const SUPPORT_NOTE_MAX = 500;
+
+/**
+ * Stage 1 (preliminary screening) in ONE write: status, penalty and the screening note, plus the totals
+ * that follow from them. Scores, comments, rubrics and forms are never touched.
+ * Support Committee members may only toggle the penalty 0 <-> 20, and keep a manager's custom penalty as it is.
+ */
+export async function submitPreliminaryScreening(projectId, { evalStatus, penalty, supportNote } = {}, user) {
+  const fresh = await dbAdapter.getDocFresh('projects', projectId);
+  if (!fresh) throw new Error('រកមិនឃើញគម្រោងទេ។');
+  const current = normalizeProjectRecord(fresh);
+
+  if (!canScreenProject(user, current)) {
+    throw new Error('មានតែគណៈកម្មការជួយគាំទ្រនៃគម្រោងនេះ ឬប្រធាន/អនុប្រធាន (ដែលមិនមែនគ្រូដឹកនាំគម្រោងនេះ) ប៉ុណ្ណោះដែលអាចវាយតម្លៃបឋមបាន។');
+  }
+  if (!EVAL_STATUSES.includes(evalStatus)) {
+    throw new Error('ស្ថានភាពវាយតម្លៃមិនត្រឹមត្រូវ។');
+  }
+
+  const isManager = canManageProjects(user);
+  let nextPenalty = current.penalty;
+  if (penalty !== undefined) {
+    const requested = parsePenalty(penalty);
+    const customLocked = current.penalty !== 0 && current.penalty !== QUICK_PENALTY;
+    if (requested !== current.penalty && !isManager) {
+      if (customLocked) {
+        throw new Error(`ពិន្ទុដក ${current.penalty} ត្រូវបានកំណត់ដោយប្រធាន/អនុប្រធាន។ អ្នកមិនអាចកែវាបានទេ។`);
+      }
+      if (requested !== 0 && requested !== QUICK_PENALTY) {
+        throw new Error('គណៈកម្មការជួយគាំទ្រអាចដកពិន្ទុបានតែ ០ ឬ ២០ ពិន្ទុប៉ុណ្ណោះ។');
+      }
+    }
+    nextPenalty = requested;
+  }
+
+  let nextNote = current.supportNote;
+  if (supportNote !== undefined) {
+    if (typeof supportNote !== 'string') throw new Error('កំណត់ចំណាំត្រូវតែជាអក្សរ។');
+    nextNote = supportNote.trim();
+    if (nextNote.length > SUPPORT_NOTE_MAX) {
+      throw new Error(`កំណត់ចំណាំវែងពេក (អតិបរមា ${SUPPORT_NOTE_MAX} តួអក្សរ)។`);
+    }
+  }
+
+  const next = applyEvaluationRules({ ...current, evalStatus, penalty: nextPenalty });
+  const saved = await dbAdapter.mergeDocFields('projects', projectId, {
+    evalStatus: next.evalStatus,
+    penalty: next.penalty,
+    supportNote: nextNote,
     rawAverage: next.rawAverage,
     finalScore: next.finalScore,
     result: next.result,

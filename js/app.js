@@ -63,6 +63,7 @@ import {
   canManageUsers,
   canResetData,
   canScoreProject,
+  canScreenProject,
   canViewAllScoring,
   canViewSettings,
   canSaveMentorReport,
@@ -73,6 +74,7 @@ import {
   getCurrentUser,
   getUserEvaluatorSlot,
   isAdmin,
+  isSupportForProject,
   isMentor,
   isRegistrationLocked,
   listUsers,
@@ -88,6 +90,7 @@ import {
 } from './auth.js';
 import {
   RESET_CONFIRM_PHRASE,
+  SUPPORT_NOTE_MAX,
   bulkApproveCompleteProjects,
   bulkUpdateSelectedProjects,
   computeProjectModuleRoundSummary,
@@ -100,6 +103,7 @@ import {
   previewDataCleanup,
   saveProject,
   stableStringify,
+  submitPreliminaryScreening,
   updateProjectEvalStatus,
   updateProjectEvaluation,
   updateProjectReportLink,
@@ -133,6 +137,8 @@ import {
   computeThreePartTotals,
   getScoringProgress,
   getScoringProjectsForUser,
+  getScreeningProjectsForUser,
+  getScreeningSummary,
   recalculateProjectScoreFields,
   recalculateRanksByRound,
   submitProjectScore,
@@ -217,7 +223,7 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-function showToast(message, type = 'info') {
+function showToast(message, type = 'info', duration = 3800) {
   // M9: never announce "saved to Cloud" while the server has not confirmed it
   if (type === 'success' && dbAdapter.pendingWrites > 0) {
     message = `${message.replace(' លើ Cloud', '')} — 🕓 មិនទាន់ដល់ Cloud (រង់ចាំ Sync)`;
@@ -228,7 +234,7 @@ function showToast(message, type = 'info') {
   el.className = `toast toast-${type}`;
   el.textContent = message;
   container.appendChild(el);
-  setTimeout(() => el.remove(), 3800);
+  setTimeout(() => el.remove(), duration);
 }
 
 function storeReportSettings(settings) {
@@ -523,6 +529,8 @@ async function enterApp(user) {
   updateModeBadges();
   state.dashCampus = '';
   state.dashRound = '';
+  scoringStageChosen = false; // the first Scoring view of this login picks the stage that fits the user's role
+  scoringModule = 'general';
   await loadAllData(false);
   switchView('dashboard');
 }
@@ -1852,38 +1860,174 @@ function renderSupportCommitteeTab(round) {
 }
 
 // ==================== VIEW 6: SCORING WORKSPACE (STEP 2) ====================
-function renderScoringView() {
-  const round = $('scoring-round').value || 'ជុំទី១';
-  const q = $('scoring-search').value.trim().toLowerCase();
+// Stage 1 (screen): the Support Committee member of each club (and managers) screens the report link and
+//   video, then sets the status / penalty / note. Stage 2 (final): the assigned evaluators score only the
+//   clubs that are វាយតម្លៃបាន, one committee (General / Self-Evaluation) at a time.
+let scoringStage = 'screen';
+let scoringModule = 'general';
+let scoringStageChosen = false; // the default stage is picked once per login, then the user's tab wins
 
+function getScoringRoles(user) {
+  return {
+    isManager: canViewAllScoring(user),
+    isSupport: state.allProjects.some((p) => isSupportForProject(user, p)),
+    isEvaluator: state.allProjects.some((p) => getUserEvaluatorSlot(user, p) !== null),
+  };
+}
+
+/** Support-only → Stage 1; evaluator-only → Stage 2; managers / both → Stage 1 unless it is empty and Stage 2 is not. */
+function chooseDefaultScoringStage(roles, screenCount, finalCount) {
+  if (roles.isSupport && !roles.isEvaluator && !roles.isManager) return 'screen';
+  if (roles.isEvaluator && !roles.isSupport && !roles.isManager) return 'final';
+  return screenCount === 0 && finalCount > 0 ? 'final' : 'screen';
+}
+
+function renderScoringBanner(roles, round) {
   const banner = $('scoring-role-banner');
-  if (canViewAllScoring(state.user)) {
-    banner.innerHTML = `<strong>👁 ទិដ្ឋភាពអ្នកគ្រប់គ្រង៖</strong> អ្នកអាចតាមដានវឌ្ឍនភាពការដាក់ពិន្ទុ (0/2, 1/2, 2/2) និងចំណាត់ថ្នាក់ទាំងអស់ក្នុង <strong>${escapeHtml(round)}</strong>។`;
+  const r = escapeHtml(round);
+  if (roles.isManager) {
+    banner.innerHTML = `<strong>👁 ទិដ្ឋភាពអ្នកគ្រប់គ្រង៖</strong> <strong>១. វាយតម្លៃបឋម</strong> — កំណត់ស្ថានភាពគម្រោងទាំងអស់ (លើកលែងគម្រោងដែលអ្នកដឹកនាំខ្លួនឯង) • <strong>២. វាយតម្លៃគម្រោង</strong> — តាមដានពិន្ទុ និងចំណាត់ថ្នាក់នៃគម្រោង "វាយតម្លៃបាន" ក្នុង <strong>${r}</strong>។`;
+  } else if (roles.isSupport && roles.isEvaluator) {
+    banner.innerHTML = `<strong>🧭 អ្នកមានតួនាទីពីរ៖</strong> <strong>គណៈកម្មការជួយគាំទ្រ</strong> (វាយតម្លៃបឋម) និង <strong>គណៈកម្មការវាយតម្លៃ ទី១/ទី២</strong> (ដាក់ពិន្ទុ)។ គម្រោងដែលអ្នកដឹកនាំខ្លួនឯងមិនបង្ហាញឡើយ។`;
+  } else if (roles.isSupport) {
+    banner.innerHTML = `<strong>🤝 គណៈកម្មការជួយគាំទ្រ៖</strong> ពិនិត្យតំណភ្ជាប់របាយការណ៍ និងវីដេអូនៃក្លឹបរបស់គ្រូដឹកនាំដែលចាត់តាំងឱ្យអ្នក រួចកំណត់ស្ថានភាព៖ វាយតម្លៃបាន • ដក ២០ ពិន្ទុ • រង់ចាំពិនិត្យ • មិនអាចវាយតម្លៃបាន។`;
+  } else if (roles.isEvaluator) {
+    banner.innerHTML = `<strong>📝 គម្រោងដែលអ្នកត្រូវវាយតម្លៃ៖</strong> បង្ហាញតែគម្រោង "វាយតម្លៃបាន" ដែលអ្នកត្រូវបានចាត់តាំងជា <strong>គណៈកម្មការវាយតម្លៃទី១</strong> ឬ <strong>ទី២</strong> ប៉ុណ្ណោះ (មិនបង្ហាញគម្រោងដែលអ្នកដឹកនាំឡើយ)។`;
   } else {
-    banner.innerHTML = `<strong>📝 គម្រោងដែលអ្នកត្រូវវាយតម្លៃ៖</strong> បង្ហាញតែគម្រោងដែលអ្នកត្រូវបានចាត់តាំងជា <strong>គណៈកម្មការវាយតម្លៃទី១</strong> ឬ <strong>ទី២</strong> ប៉ុណ្ណោះ (មិនបង្ហាញគម្រោងដែលអ្នកដឹកនាំឡើយ)។`;
+    banner.innerHTML = `<strong>ℹ️ មិនទាន់មានគម្រោងចាត់តាំងឱ្យអ្នកទេ៖</strong> ប្រធាន ឬអនុប្រធានមិនទាន់ចាត់តាំងអ្នកជាគណៈកម្មការជួយគាំទ្រ ឬគណៈកម្មការវាយតម្លៃនៃគម្រោងណាមួយទេ។`;
+  }
+}
+
+function renderScoringView() {
+  if (!state.user) return;
+  const round = $('scoring-round').value || 'ជុំទី១';
+  const roles = getScoringRoles(state.user);
+  const screenAll = getScreeningProjectsForUser(state.allProjects, state.user, round);
+  const finalAll = getScoringProjectsForUser(state.allProjects, state.user, round);
+
+  if (!scoringStageChosen) {
+    scoringStage = chooseDefaultScoringStage(roles, screenAll.length, finalAll.length);
+    scoringStageChosen = true;
   }
 
+  $('scoring-stage-btn-screen').textContent = `១. វាយតម្លៃបឋម (${toKhmerDigits(screenAll.length)})`;
+  $('scoring-stage-btn-final').textContent = `២. វាយតម្លៃគម្រោង (${toKhmerDigits(finalAll.length)})`;
+  $('scoring-stage-btn-screen').classList.toggle('active', scoringStage === 'screen');
+  $('scoring-stage-btn-final').classList.toggle('active', scoringStage === 'final');
+  renderScoringBanner(roles, round);
+
+  const isScreen = scoringStage === 'screen';
+  ['screening-summary', 'screening-card', 'scoring-status'].forEach((id) => $(id).classList.toggle('hidden', !isScreen));
+  ['final-summary', 'final-card', 'scoring-sub-filter', 'scoring-module-tabs'].forEach((id) =>
+    $(id).classList.toggle('hidden', isScreen)
+  );
+  const jump = $('scoring-jump-final-btn');
+  jump.textContent = `ទៅផ្នែកវាយតម្លៃគម្រោង (${toKhmerDigits(finalAll.length)}) →`;
+  jump.classList.toggle('hidden', !isScreen || !(roles.isManager || roles.isEvaluator));
+
+  const q = $('scoring-search').value.trim().toLowerCase();
+  if (isScreen) renderScreeningStage(screenAll, round, q);
+  else renderFinalStage(finalAll, round, q);
+}
+
+function getScreeningNextHint(p) {
+  if (p.evalStatus === EVAL_READY) return p.penalty ? 'ត្រៀមវាយតម្លៃ (ដកពិន្ទុ)' : 'ត្រៀមវាយតម្លៃ';
+  return '';
+}
+
+// ----- Stage 1: preliminary screening -----
+function renderScreeningStage(list, round, q) {
+  const summary = getScreeningSummary(list);
+  setCount($('screen-stat-total'), summary.total);
+  setCount($('screen-stat-ready'), summary.ready);
+  setCount($('screen-stat-penalized'), summary.penalized);
+  setCount($('screen-stat-prepared'), [summary.prepared, summary.total], (a, b) => `${a} / ${b}`);
+  setCount($('screen-stat-pending'), summary.pending);
+  setCount($('screen-stat-rejected'), summary.rejected);
+
   const statusFilter = $('scoring-status').value;
-  const matched = getScoringProjectsForUser(state.allProjects, state.user, round).filter((p) => {
+  const visible = list.filter((p) => {
+    if (statusFilter && p.evalStatus !== statusFilter) return false;
     if (!q) return true;
-    const hay = `${p.code} ${p.topicKm} ${p.topicEn} ${p.subjectKm} ${p.evaluator1Name} ${p.evaluator2Name}`.toLowerCase();
+    const hay = `${p.code} ${p.topicKm} ${p.topicEn} ${p.subjectKm} ${p.mentorNameKm} ${p.mentorNameEn}`.toLowerCase();
     return hay.includes(q);
   });
-  const visible = matched.filter((p) => !statusFilter || p.evalStatus === statusFilter);
+
+  const tbody = $('screening-tbody');
+  if (visible.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">${
+      list.length === 0
+        ? `មិនទាន់មានគម្រោងត្រូវវាយតម្លៃបឋមក្នុង ${escapeHtml(round)} ទេ។ ប្រធាន ឬអនុប្រធានត្រូវចាត់តាំងគណៈកម្មការជួយគាំទ្រឱ្យគ្រូដឹកនាំជាមុនសិន។`
+        : 'គ្មានគម្រោងត្រូវនឹងលក្ខខណ្ឌស្វែងរកទេ។'
+    }</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = visible
+    .map((p) => {
+      const isSelf = getCommitteeModule(p) === 'self';
+      const note = p.supportNote || '';
+      const notePreview = note.length > 80 ? `${note.slice(0, 80)}…` : note;
+      return `
+        <tr data-open-screening="${escapeHtml(p.id)}" style="cursor:pointer;" title="ចុចដើម្បីវាយតម្លៃបឋម">
+          <td>
+            <span class="code-chip">${escapeHtml(p.code)}</span>
+            <div>${isSelf ? '<span class="badge badge-warning">ស្វ័យវាយតម្លៃ</span>' : '<span class="badge badge-muted">វាយតម្លៃរួម</span>'}</div>
+          </td>
+          <td>${escapeHtml(p.subjectKm)}</td>
+          <td>
+            <div class="topic-km">${escapeHtml(p.topicKm || '-')}</div>
+            <div class="topic-en">${escapeHtml(p.topicEn || '')}</div>
+            ${renderDriveLink(p) || '<span class="text-muted small">មិនទាន់មានតំណភ្ជាប់</span>'}
+          </td>
+          <td>${escapeHtml(p.mentorNameKm || p.mentorNameEn || '-')}</td>
+          <td><span class="badge ${getEvalStatusBadgeClass(p.evalStatus)}">${escapeHtml(p.evalStatus)}</span> ${renderPenaltyBadge(p)}
+            <div class="topic-en">${escapeHtml(getScreeningNextHint(p))}</div></td>
+          <td>${note ? `<span class="small">${escapeHtml(notePreview)}</span>` : '<span class="text-muted">-</span>'}</td>
+          <td><button type="button" class="btn btn-primary btn-sm" data-action="open-screening" data-id="${escapeHtml(p.id)}">វាយតម្លៃបឋម</button></td>
+        </tr>`;
+    })
+    .join('');
+}
+
+// ----- Stage 2: final scoring -----
+function renderFinalStage(finalAll, round, q) {
+  const generalCount = finalAll.filter((p) => getCommitteeModule(p) === 'general').length;
+  const selfCount = finalAll.length - generalCount;
+  $('scoring-module-btn-general').textContent = `វាយតម្លៃរួម (${toKhmerDigits(generalCount)})`;
+  $('scoring-module-btn-self').textContent = `ស្វ័យវាយតម្លៃ (${toKhmerDigits(selfCount)})`;
+  $('scoring-module-btn-general').classList.toggle('active', scoringModule === 'general');
+  $('scoring-module-btn-self').classList.toggle('active', scoringModule === 'self');
+
+  // The two committees never share a list, a counter or a filter
+  const matched = finalAll
+    .filter((p) => getCommitteeModule(p) === scoringModule)
+    .filter((p) => {
+      if (!q) return true;
+      const hay = `${p.code} ${p.topicKm} ${p.topicEn} ${p.subjectKm} ${p.evaluator1Name} ${p.evaluator2Name}`.toLowerCase();
+      return hay.includes(q);
+    });
+  const subFilter = $('scoring-sub-filter').value;
+  const visible = matched.filter((p) => {
+    if (subFilter === 'normal') return !p.penalty;
+    if (subFilter === 'penalized') return p.penalty > 0;
+    return true;
+  });
 
   const doneCount = visible.filter((p) => getScoringProgress(p).isComplete).length;
-  // Pass/fail count every status, so automatic fails are included while the list shows ready projects
-  const passCount = matched.filter((p) => p.result === 'ជាប់').length;
-  const failCount = matched.filter((p) => p.result === 'ធ្លាក់').length;
-
   setCount($('score-stat-total'), visible.length);
   setCount($('score-stat-done'), doneCount);
-  setCount($('score-stat-pass'), passCount);
-  setCount($('score-stat-fail'), failCount);
+  setCount($('score-stat-pass'), visible.filter((p) => p.result === 'ជាប់').length);
+  setCount($('score-stat-fail'), visible.filter((p) => p.result === 'ធ្លាក់').length);
 
   const tbody = $('scoring-tbody');
   if (visible.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="11" class="empty-cell">មិនទាន់មានគម្រោងត្រូវវាយតម្លៃក្នុង ${escapeHtml(round)} ទេ។</td></tr>`;
+    const moduleLabel = scoringModule === 'self' ? 'ស្វ័យវាយតម្លៃ' : 'វាយតម្លៃរួម';
+    tbody.innerHTML = `<tr><td colspan="11" class="empty-cell">${
+      finalAll.length === 0
+        ? `មិនទាន់មានគម្រោងដែលបានអនុម័តពីការវាយតម្លៃបឋម ("វាយតម្លៃបាន") សម្រាប់អ្នកក្នុង ${escapeHtml(round)} ទេ។`
+        : `មិនទាន់មានគម្រោង "វាយតម្លៃបាន" ក្នុងគណៈកម្មការ${moduleLabel} ត្រូវនឹងលក្ខខណ្ឌនេះទេ។`
+    }</td></tr>`;
     return;
   }
 
@@ -1951,6 +2095,101 @@ function renderScoringView() {
       `;
     })
     .join('');
+}
+
+// ----- Stage 1 modal -----
+let activeScreeningProject = null;
+let screeningPenalty = 0;
+
+function isScreeningPenaltyLocked(project) {
+  // A custom penalty (not 0 / 20) belongs to the manager who set it
+  return !canManageProjects(state.user) && project.penalty !== 0 && project.penalty !== QUICK_PENALTY;
+}
+
+function renderScreeningPenaltyControls() {
+  const project = activeScreeningProject;
+  const isManager = canManageProjects(state.user);
+  const locked = isScreeningPenaltyLocked(project);
+  const btn = $('screen-penalty-btn');
+  const input = $('screen-penalty-input');
+  btn.classList.toggle('hidden', isManager);
+  input.classList.toggle('hidden', !isManager);
+  input.value = screeningPenalty;
+  btn.disabled = locked;
+  btn.className = `btn ${screeningPenalty === QUICK_PENALTY ? 'btn-danger' : 'btn-outline'}`;
+  btn.setAttribute('aria-pressed', String(screeningPenalty === QUICK_PENALTY));
+  const note = $('screen-penalty-note');
+  const messages = [];
+  if (locked) messages.push(`ពិន្ទុដក ${toKhmerDigits(project.penalty)} ត្រូវបានកំណត់ដោយប្រធាន/អនុប្រធាន — អ្នកមិនអាចកែបានទេ (ស្ថានភាព និងកំណត់ចំណាំនៅតែកែបាន)។`);
+  else if (screeningPenalty > 0) messages.push(`⚠️ ប្រព័ន្ធនឹងដក ${toKhmerDigits(screeningPenalty)} ពិន្ទុចេញពីមធ្យមភាគ។`);
+  note.textContent = messages.join(' ');
+  note.classList.toggle('hidden', messages.length === 0);
+}
+
+function updateScreeningNoteCounter() {
+  const len = $('screen-note').value.length;
+  $('screen-note-counter').textContent = `${toKhmerDigits(len)} / ${toKhmerDigits(SUPPORT_NOTE_MAX)}`;
+}
+
+function openScreeningModal(project) {
+  if (!canScreenProject(state.user, project)) {
+    showToast('អ្នកមិនមានសិទ្ធិវាយតម្លៃបឋមគម្រោងនេះទេ។', 'danger');
+    return;
+  }
+  activeScreeningProject = project;
+  screeningPenalty = project.penalty || 0;
+  const isSelf = getCommitteeModule(project) === 'self';
+
+  $('screening-modal-title').textContent = `វាយតម្លៃបឋមគម្រោង ${project.code} (${project.round || 'ជុំទី១'})`;
+  $('screen-proj-id').value = project.id;
+  $('screen-project-summary').innerHTML = `
+    <div class="detail-item"><div class="detail-label">កូដ / គណៈកម្មការ</div><div class="detail-value">${escapeHtml(project.code)} • ${
+      isSelf ? '<span class="badge badge-warning">ស្វ័យវាយតម្លៃ</span>' : '<span class="badge badge-muted">វាយតម្លៃរួម</span>'
+    }</div></div>
+    <div class="detail-item"><div class="detail-label">មុខវិជ្ជា / គ្រូដឹកនាំ</div><div class="detail-value">${escapeHtml(project.subjectKm)} • ${escapeHtml(project.mentorNameKm || project.mentorNameEn || '-')}</div></div>
+    <div class="detail-item"><div class="detail-label">ប្រធានបទ</div><div class="detail-value">${escapeHtml(project.topicKm || project.topicEn || '-')}</div></div>
+    <div class="detail-item"><div class="detail-label">ពិន្ទុដែលមានស្រាប់</div><div class="detail-value">${
+      project.score1 !== null || project.score2 !== null
+        ? `គ.ក ១៖ ${project.score1 ?? '-'} • គ.ក ២៖ ${project.score2 ?? '-'} (មិនត្រូវបានប៉ះពាល់)`
+        : 'មិនទាន់មាន'
+    }</div></div>`;
+  $('screen-drive-bar').innerHTML = `<strong>របាយការណ៍ និងវីដេអូ:</strong> ${
+    renderDriveLink(project, '📁 បើក Folder', 'btn btn-primary btn-sm') || '<span class="text-muted">មិនទាន់មានតំណភ្ជាប់</span>'
+  }`;
+  $('screen-eval-status').value = project.evalStatus;
+  $('screen-note').value = project.supportNote || '';
+  updateScreeningNoteCounter();
+  renderScreeningPenaltyControls();
+  openModal('screening-modal');
+}
+
+async function saveScreening() {
+  const project = activeScreeningProject;
+  if (!project) return;
+  const saveBtn = $('screen-save-btn');
+  saveBtn.disabled = true;
+  try {
+    const isManager = canManageProjects(state.user);
+    const penaltyValue = isManager ? $('screen-penalty-input').value : screeningPenalty;
+    await submitPreliminaryScreening(
+      project.id,
+      {
+        evalStatus: $('screen-eval-status').value,
+        // A locked custom penalty is sent as it is, so only status and note change
+        penalty: isScreeningPenaltyLocked(project) ? project.penalty : penaltyValue,
+        supportNote: $('screen-note').value,
+      },
+      state.user
+    );
+    closeModal('screening-modal');
+    activeScreeningProject = null;
+    await loadAllData(false);
+    showToast(`បានរក្សាទុកការវាយតម្លៃបឋមគម្រោង ${project.code}!`, 'success');
+  } catch (err) {
+    showToast(err.message, 'danger');
+  } finally {
+    saveBtn.disabled = false;
+  }
 }
 
 let activeScoringProject = null;
@@ -2183,6 +2422,11 @@ function scheduleScoringDraftSave() {
 }
 
 function openScoringModal(project) {
+  // Stage 2 gate: the single door to numeric scoring, so no entry point can score a club that is not វាយតម្លៃបាន
+  if (project.evalStatus !== EVAL_READY) {
+    showToast(`គម្រោង ${project.code} មានស្ថានភាព "${project.evalStatus}" ដូច្នេះមិនអាចដាក់ពិន្ទុបានទេ។ សូមរង់ចាំការវាយតម្លៃបឋម។`, 'warning');
+    return;
+  }
   activeScoringProject = project;
   clearTimeout(state.scoringDraftTimer);
   state.dirtyKeys.delete('scoring');
@@ -3085,11 +3329,19 @@ function bindEvents() {
     try {
       const round = $('committee-round').value;
       const res = await applyBTSupportCommitteePreset(round, state.user);
+      const unmatched = res.unmatchedMentorNames;
       await loadAllData(false);
       showToast(
-        `ផ្ទុកបញ្ជី BT (២០២៦-២០២៧) រួចរាល់៖ ផ្គូផ្គងបាន ${res.matchedMentors}/${res.totalMentors} គ្រូដឹកនាំ (បង្កើតគណនីគណៈកម្មការថ្មី ${res.createdCommitteeUsers})` +
-          (res.skippedSelfMentors.length ? ` • រំលងការគាំទ្រខ្លួនឯង៖ ${res.skippedSelfMentors.join(', ')}` : ''),
-        'success'
+        `ផ្ទុកបញ្ជី BT (២០២៦-២០២៧) រួចរាល់៖ ផ្គូផ្គងបាន ${res.matchedMentors}/${res.totalMentors} គ្រូដឹកនាំ • ធ្វើបច្ចុប្បន្នភាព ${res.updatedProjects} គម្រោង (បង្កើតគណនីគណៈកម្មការថ្មី ${res.createdCommitteeUsers})` +
+          (res.skippedSelfMentors.length ? ` • រំលងការគាំទ្រខ្លួនឯង៖ ${res.skippedSelfMentors.join(', ')}` : '') +
+          // Active project mentors the preset could not match exactly: they still need a manual Support assignment
+          (unmatched.length
+            ? ` • ⚠️ រកមិនឃើញ ${toKhmerDigits(unmatched.length)} (ត្រូវចាត់តាំងដោយដៃ)៖ ${unmatched.slice(0, 5).join(', ')}${
+                unmatched.length > 5 ? ` +${toKhmerDigits(unmatched.length - 5)} ទៀត` : ''
+              }`
+            : ''),
+        unmatched.length ? 'warning' : 'success',
+        unmatched.length ? 12000 : undefined
       );
     } catch (err) {
       showToast(err.message, 'danger');
@@ -3133,6 +3385,44 @@ function bindEvents() {
   $('scoring-search').addEventListener('input', renderScoringView);
 
   $('scoring-status').addEventListener('change', renderScoringView);
+  $('scoring-sub-filter').addEventListener('change', renderScoringView);
+
+  // Stage tabs (1 = preliminary screening, 2 = final scoring), the jump button and the committee switcher
+  document.querySelectorAll('[data-scoring-stage]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      scoringStage = btn.dataset.scoringStage;
+      scoringStageChosen = true;
+      renderScoringView();
+    });
+  });
+  $('scoring-jump-final-btn').addEventListener('click', () => {
+    scoringStage = 'final';
+    scoringStageChosen = true;
+    renderScoringView();
+  });
+  document.querySelectorAll('[data-scoring-module]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      scoringModule = btn.dataset.scoringModule;
+      renderScoringView();
+    });
+  });
+
+  // Stage 1: a row (or its button) opens the screening form
+  $('screening-tbody').addEventListener('click', (e) => {
+    const row = e.target.closest('tr[data-open-screening]');
+    if (!row || e.target.closest('a')) return;
+    openWithLatestProject(row.dataset.openScreening, openScreeningModal);
+  });
+  $('screen-penalty-btn').addEventListener('click', () => {
+    if (!activeScreeningProject || isScreeningPenaltyLocked(activeScreeningProject)) return;
+    screeningPenalty = screeningPenalty === QUICK_PENALTY ? 0 : QUICK_PENALTY;
+    renderScreeningPenaltyControls();
+  });
+  $('screen-note').addEventListener('input', updateScreeningNoteCounter);
+  $('screening-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    saveScreening();
+  });
 
   // Clicking anywhere on a scorable row (or its button) opens the scoring form
   $('scoring-tbody').addEventListener('click', (e) => {
