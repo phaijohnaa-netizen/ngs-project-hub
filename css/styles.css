@@ -2105,3 +2105,6 @@ button.topbar-user-badge:focus-visible { outline: 2px solid var(--gold-accent); 
 .mr-photo-add { margin-top: 6px; cursor: pointer; }
 .mr-report-photos { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .mr-report-photos img { height: 80px; max-width: 48%; width: auto; object-fit: cover; border: 1px solid #999; }
+
+/* Disabled form selects (e.g. report committee outside Report 1) */
+select:disabled, .input-control:disabled { opacity: 0.55; cursor: not-allowed; background-color: var(--surface-2, #f1f3f5); }

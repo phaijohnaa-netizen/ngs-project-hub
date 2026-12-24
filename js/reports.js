@@ -33,7 +33,7 @@ export const DEFAULT_REPORT_SETTINGS = {
   campus: 'BT',
   round: 'ជុំទី១',
   projectType: '', // '' = all project types
-  committee: 'general', // 'general' (វាយតម្លៃរួម) | 'self' (ស្វ័យវាយតម្លៃ); reports never mix the two
+  committee: 'general', // 'general' (វាយតម្លៃរួម) | 'self' (ស្វ័យវាយតម្លៃ) — used by Report 1 only; Reports 2-9 and Excel pass 'all'
   academicYear: '២០២៦-២០២៧',
   printDate: '2026-12-01',
   lunarDate: DEFAULT_KHMER_DATE.lunarDate,
@@ -83,15 +83,15 @@ function escapeHtml(str) {
 }
 
 /**
- * Filter projects by committee (general / self, never mixed), campus (BT/YK/SW/ALL), round and project
+ * Filter projects by committee ('general' / 'self', or 'all' = both combined), campus (BT/YK/SW/ALL), round and project
  * type, then rank within that selection so every report starts at rank 1. An empty or unknown project
  * type means all.
  */
 export function getFilteredReportProjects(allProjects = [], settings = DEFAULT_REPORT_SETTINGS) {
   const type = matchModuleFromType(settings.projectType);
-  const committee = settings.committee === 'self' ? 'self' : 'general';
+  const committee = settings.committee === 'all' ? 'all' : settings.committee === 'self' ? 'self' : 'general';
   const selected = allProjects.map(recalculateProjectScoreFields).filter((p) => {
-    if (getCommitteeModule(p) !== committee) return false;
+    if (committee !== 'all' && getCommitteeModule(p) !== committee) return false;
     if (settings.campus && settings.campus !== 'ALL' && p.campus !== settings.campus) return false;
     if (settings.round && p.round !== settings.round) return false;
     if (type && matchModuleFromType(p.projectType) !== type) return false;
@@ -193,6 +193,13 @@ export function buildTypeRankedResultGroups(projects = []) {
 
 function sortByCode(projects = []) {
   return [...projects].sort((a, b) => (a.code || '').localeCompare(b.code || ''));
+}
+
+/** Committee of a project: compact label for Report 4, full label for Excel. */
+function committeeLabel(p, compact = false) {
+  const self = getCommitteeModule(p) === 'self';
+  if (compact) return self ? 'ស្វ័យ' : 'រួម';
+  return self ? 'ស្វ័យវាយតម្លៃ' : 'វាយតម្លៃរួម';
 }
 
 /** Result column text used by Reports 4 and 9. */
@@ -543,6 +550,9 @@ if (typeof document !== 'undefined') {
 }
 
 export function renderOfficialReportHtml(templateId, allProjects, users, supportAssignments, settings) {
+  // The committee choice belongs to Report 1 only; Reports 2-9 combine General + Self-Evaluation
+  // (so neither the "(ស្វ័យវាយតម្លៃ)" title suffix nor the Self observers footer appear there).
+  if (templateId !== 'report1') settings = { ...settings, committee: 'all' };
   const fullAgg = computeReportAggregates(allProjects, users, supportAssignments, settings);
   const statusFilter = ['report1', 'report2'].includes(templateId) ? 'all' : readStatusFilter(settings);
   const agg = statusFilter === 'all' ? fullAgg : applyStatusFilterToAggregates(fullAgg, statusFilter);
@@ -933,7 +943,7 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
         (g) => `
         <tbody>
           <tr class="type-group-row">
-            <td colspan="13">ប្រភេទប្រធានបទ៖ ${escapeHtml(g.projectType)} (${g.projects.length} គម្រោង)</td>
+            <td colspan="14">ប្រភេទប្រធានបទ៖ ${escapeHtml(g.projectType)} (${g.projects.length} គម្រោង)</td>
           </tr>
           ${g.projects
             .map(
@@ -952,6 +962,7 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
           <td class="text-center"><strong>${p.finalScore !== null ? p.finalScore : '-'}</strong></td>
           <td class="text-center"><strong>${escapeHtml(resultLabel(p))}</strong></td>
           <td class="text-center"><strong>${p.rank !== null ? p.rank : '-'}</strong></td>
+          <td class="text-center">${committeeLabel(p, true)}</td>
         </tr>`
             )
             .join('')}
@@ -980,10 +991,12 @@ export function renderOfficialReportHtml(templateId, allProjects, users, support
             <th style="width:6%;">ពិន្ទុសរុប</th>
             <th style="width:6%;">លទ្ធផល</th>
             <th style="width:7%;">ចំណាត់ថ្នាក់</th>
+            <th style="width:5%;">គ.ក</th>
           </tr>
         </thead>
-        ${groupBodies || '<tbody><tr><td colspan="13" class="text-center">មិនមានទិន្នន័យ</td></tr></tbody>'}
+        ${groupBodies || '<tbody><tr><td colspan="14" class="text-center">មិនមានទិន្នន័យ</td></tr></tbody>'}
       </table>
+      <div class="small text-muted" style="margin-top:4px;">គ.ក = គណៈកម្មការ៖ រួម = វាយតម្លៃរួម, ស្វ័យ = ស្វ័យវាយតម្លៃ (ចំណាត់ថ្នាក់ដាច់ដោយឡែកពីគ្នាតាមគណៈកម្មការ)</div>
 
       <div class="report-summary-box">
         <div class="report-summary-metrics">
@@ -1137,7 +1150,7 @@ function appendResultReportSheets(wb, agg, settings) {
 /** Report 4 sheet: grouped by project type, 4-tier order, ranks independent per type (and committee). */
 function appendResultsSheet(wb, projects, name, observers = null) {
   const header = [
-    'ល.រ', 'លេខកូដ', 'សាខា', 'ជុំ', 'មុខវិជ្ជា (KM)', 'Subject (EN)',
+    'ល.រ', 'លេខកូដ', 'សាខា', 'ជុំ', 'គណៈកម្មការ', 'មុខវិជ្ជា (KM)', 'Subject (EN)',
     'គ្រូដឹកនាំ (KM)', 'Mentor (EN)', 'ប្រធានបទ (KM)', 'Topic (EN)',
     'ប្រភេទគម្រោង', 'សិស្សចូលរួម', 'ចំនួនសិស្ស', 'ការងារគម្រោង',
     'គ.ក ទី១', 'ពិន្ទុទី១', 'គ.ក ទី២', 'ពិន្ទុទី២',
@@ -1151,7 +1164,7 @@ function appendResultsSheet(wb, projects, name, observers = null) {
     rows.push([typeGroupLabel(g)]);
     for (const p of g.projects) {
       rows.push([
-        idx++, p.code, p.campus, p.round, p.subjectKm, p.subjectEn,
+        idx++, p.code, p.campus, p.round, committeeLabel(p), p.subjectKm, p.subjectEn,
         p.mentorNameKm, p.mentorNameEn, p.topicKm, p.topicEn,
         p.projectType,
         (p.students || []).map((s) => `${s.nameKm || s.nameEn} (${s.className || '-'})`).join('; '),
@@ -1172,7 +1185,7 @@ function appendResultsSheet(wb, projects, name, observers = null) {
   const ws = window.XLSX.utils.aoa_to_sheet(rows);
   ws['!merges'] = merges;
   ws['!cols'] = [
-    { wch: 5 }, { wch: 12 }, { wch: 7 }, { wch: 8 }, { wch: 18 }, { wch: 18 },
+    { wch: 5 }, { wch: 12 }, { wch: 7 }, { wch: 8 }, { wch: 14 }, { wch: 18 }, { wch: 18 },
     { wch: 18 }, { wch: 16 }, { wch: 32 }, { wch: 28 },
     { wch: 16 }, { wch: 32 }, { wch: 9 }, { wch: 18 },
     { wch: 16 }, { wch: 9 }, { wch: 16 }, { wch: 9 },
@@ -1189,8 +1202,8 @@ export function buildMultiSheetWorkbook(allProjects, users, supportAssignments, 
     throw new Error('មិនអាចផ្ទុកបណ្ណាល័យ SheetJS (XLSX) បានទេ។');
   }
 
-  // The General sheets never contain Self-Evaluation projects, whatever the preview toggle shows
-  settings = { ...settings, committee: 'general' };
+  // Sheets 1-9 combine General + Self-Evaluation (a គណៈកម្មការ column tells them apart), whatever the preview toggle shows
+  settings = { ...settings, committee: 'all' };
   const agg = computeReportAggregates(allProjects, users, supportAssignments, settings);
   const wb = window.XLSX.utils.book_new();
   const projectType = matchModuleFromType(settings.projectType);
@@ -1200,10 +1213,10 @@ export function buildMultiSheetWorkbook(allProjects, users, supportAssignments, 
 
   // Sheet 2: គណៈកម្មការវាយតម្លៃ
   const s2Rows = [
-    ['ល.រ', 'លេខកូដសម្គាល់', 'មុខវិជ្ជា', 'ឈ្មោះគ្រូដឹកនាំ', 'ប្រធានបទ', 'ការងារគម្រោង', 'គណៈកម្មការវាយតម្លៃទី១', 'គណៈកម្មការវាយតម្លៃទី២'],
+    ['ល.រ', 'លេខកូដសម្គាល់', 'មុខវិជ្ជា', 'ឈ្មោះគ្រូដឹកនាំ', 'ប្រធានបទ', 'ការងារគម្រោង', 'គណៈកម្មការវាយតម្លៃទី១', 'គណៈកម្មការវាយតម្លៃទី២', 'គណៈកម្មការ'],
     ...agg.eligibleProjects.map((p, idx) => [
       idx + 1, p.code, p.subjectKm, p.mentorNameKm, p.topicKm || p.topicEn,
-      formatEvalStatus(p), p.evaluator1Name || '', p.evaluator2Name || '',
+      formatEvalStatus(p), p.evaluator1Name || '', p.evaluator2Name || '', committeeLabel(p),
     ]),
     [],
     ['សេចក្តីសង្ខេបបន្ទុកការងារគណៈកម្មការវាយតម្លៃ'],
@@ -1213,7 +1226,7 @@ export function buildMultiSheetWorkbook(allProjects, users, supportAssignments, 
     ]),
   ];
   const ws2 = window.XLSX.utils.aoa_to_sheet(s2Rows);
-  ws2['!cols'] = [{ wch: 6 }, { wch: 14 }, { wch: 18 }, { wch: 18 }, { wch: 34 }, { wch: 18 }, { wch: 20 }, { wch: 20 }];
+  ws2['!cols'] = [{ wch: 6 }, { wch: 14 }, { wch: 18 }, { wch: 18 }, { wch: 34 }, { wch: 18 }, { wch: 20 }, { wch: 20 }, { wch: 16 }];
   window.XLSX.utils.book_append_sheet(wb, ws2, 'គណៈកម្មការវាយតម្លៃ');
 
   // Sheet 3: គណៈកម្មការជួយគាំទ្រ
@@ -1262,7 +1275,7 @@ export function buildMultiSheetWorkbook(allProjects, users, supportAssignments, 
 
   appendResultReportSheets(wb, agg, settings);
 
-  // Self-Evaluation projects get their own sheet (same filters, independent ranks)
+  // Self-Evaluation projects also keep their own breakdown sheet (same filters, independent ranks)
   const selfProjects = getFilteredReportProjects(allProjects, { ...settings, committee: 'self' });
   if (selfProjects.length) {
     const observers = Array.isArray(settings.selfObservers) ? settings.selfObservers : DEFAULT_SELF_EVAL_OBSERVERS;

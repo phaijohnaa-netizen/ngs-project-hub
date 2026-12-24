@@ -3805,7 +3805,14 @@ function getReportSettingsWithObservers() {
   return { ...state.reportSettings, selfObservers: state.committeePools?.self?.observers };
 }
 
+/** The committee choice only applies to Report 1; Reports 2-9 combine both committees. Its value is kept while disabled. */
+function syncReportCommitteeSelect() {
+  const el = $('rep-committee');
+  if (el) el.disabled = state.activeReportTemplate !== 'report1';
+}
+
 function renderReportsPreviewOnly() {
+  syncReportCommitteeSelect();
   const container = $('report-preview-container');
   if (!container) return;
   container.innerHTML = renderOfficialReportHtml(
